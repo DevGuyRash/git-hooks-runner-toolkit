@@ -15,6 +15,10 @@ DESCRIPTION
     per-hook directories (.githooks/<hook>.d) for staged scripts. Existing stubs
     are left untouched unless --force is supplied.
 
+    Standard Mode stops before writing if a runner or library would overwrite
+    an unmanaged or edited file. Move the file to keep it or intentionally
+    replace the regular file with --force. File links are not overwritten.
+
     This command does not vendor the toolkit itself. Run `githooks bootstrap`
     first if you want a self-contained `.githooks/` copy (including the TUI).
 
@@ -55,7 +59,8 @@ OPTIONS
         `git config githooks.ephemeral.precedence`.
 
     --force | -f
-        Overwrite any existing managed stub files. Safe for regenerating stubs.
+        Regenerate existing hook stubs. In Standard Mode this also permits
+        deliberate replacement of conflicting regular runner and library files.
 
     -n, --dry-run
         Print the actions that would be taken without touching the filesystem.

@@ -382,6 +382,14 @@ Use it like this:
 
 Pass `--force` if you want to overwrite staged parts even when their contents already match the source.
 
+Before any standard `install`, `update`, or `stage add` writes runner or
+library files, it checks for conflicts. A locally edited or unrelated file is
+left intact and reported by name, including in a dry run. Prior installed copies
+with recorded fingerprints, and recognized unchanged copies from older installs,
+can still be refreshed. If an older copy cannot be identified, review and move it
+before retrying, or use `--force` to deliberately replace a regular file.
+The toolkit does not replace symbolic links at these file destinations.
+
 ### Inspecting and Updating Configuration
 
 Use `config show` to review derived paths (including any Git `core.hooksPath` overrides):

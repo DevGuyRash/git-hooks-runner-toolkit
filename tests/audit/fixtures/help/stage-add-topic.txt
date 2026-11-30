@@ -16,6 +16,9 @@ DESCRIPTION
     .githooks/<hook>.d. Destination filenames mirror the source basename, with
     `.sh` appended automatically when omitted.
 
+    Standard Mode uses the same runner and library conflict checks as install,
+    including when previewing changes with --dry-run.
+
 OPTIONS
     --hook HOOKS | --hook=HOOKS | --for-hook HOOKS
         Restrict staging to the listed hooks (comma-separated). Scripts whose
@@ -28,6 +31,8 @@ OPTIONS
 
     --force | -f
         Overwrite existing staged scripts even when contents already match.
+        In Standard Mode also allow deliberate replacement of conflicting
+        regular runner and library files, but not file links.
 
     -n, --dry-run
         Emit the staging plan without copying files.

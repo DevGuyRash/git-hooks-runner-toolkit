@@ -3,6 +3,8 @@
 ## [Unreleased]
 
 ### Fixed
+- Standard install, update, and stage refuse to clobber unmanaged or modified
+  runner and library files without an explicit override, including on dry runs.
 - Standard uninstall preserves user-owned, edited, checked-in, symlinked, and
   unrecorded helper libraries; unchanged installed copies are still cleaned up.
 - Standard uninstall removes all generated hook stubs and the installed runner,

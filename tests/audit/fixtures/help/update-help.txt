@@ -16,6 +16,10 @@ DESCRIPTION
     basenames match entries under `examples/` or `hooks/`. Custom scripts that
     do not have a matching source are left untouched.
 
+    Standard Mode checks runner and library destinations before refreshing any
+    files. Unverified or locally modified copies stop the update with a named
+    conflict rather than being silently overwritten.
+
     Use update after pulling a new version of the toolkit or editing files under .githooks/lib/, examples/, or hooks/. It refreshes only managed assets (runner, stubs, and example-based parts), not arbitrary custom scripts.
 
     When Ephemeral Mode is active, supply `--mode ephemeral` (or rely on the
@@ -31,7 +35,8 @@ OPTIONS
 
     --force | -f
         Overwrite staged hook parts even when their contents already match the
-        source.
+        source. In Standard Mode also allow deliberate replacement of
+        conflicting regular runner and library files, but not file links.
 
     --refresh-configs
         Opt-in to refreshing managed configuration files registered with the
