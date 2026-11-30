@@ -379,7 +379,10 @@ All of these commands accept `-n/--dry-run` so you can preview actions before ma
 
 Run `update` when the toolkit itself changes (e.g., you pulled a newer `git-hooks-runner-toolkit` or edited files under `.githooks/lib/`, `examples/`, or `hooks/`) and you want those managed assets re-copied into the active hook locations. It **does not** overwrite custom parts that don’t match a known source.
 
-In other words, `update` is for refreshing **toolkit-managed** files (runner, stubs, and example-based staged parts), not for day‑to‑day hook execution.
+`update` refreshes existing managed stubs and staged parts with a matching toolkit source.
+In Standard Mode, it can also create missing runner and library files and record those
+copies, even when there are no managed stubs. This does not activate new hooks, and Git
+settings stay unchanged. Use `install` to activate managed hooks for the first time.
 
 Use it like this:
 
