@@ -99,6 +99,13 @@ Uninstall restores configuration before deleting assets, so a locked Git config
 leaves the active runner, support files and manifest available for a retry.
 Uninstall never removes support files from an inherited hooks directory.
 
+An existing path at the expected ephemeral root is only managed when it has a
+valid toolkit ephemeral manifest. Install, update, and uninstall refuse an
+unowned directory or a symlinked root or manifest, including on dry runs and
+when using `--force`. If native hooks already use that location or a manifest is
+missing, preserve the files and inspect the hooks path before moving or repairing
+anything. An absent ephemeral root is a no-op for update and uninstall.
+
 Older manifests without `PREVIOUS_CORE_HOOKS_PATH_SET` remain supported: a nonempty
 saved path is restored, and an empty path is treated as unset. They cannot identify
 an originally explicit empty value. If an older reinstall has already overwritten

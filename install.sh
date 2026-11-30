@@ -2877,8 +2877,7 @@ cmd_update_ephemeral() {
   update_reset_counters
 
   EPHEMERAL_ROOT_DIR=$(ephemeral_root_dir)
-  EPHEMERAL_MANIFEST_PATH=$(ephemeral_manifest_path)
-  if [ ! -d "${EPHEMERAL_ROOT_DIR}" ] && [ ! -f "${EPHEMERAL_MANIFEST_PATH}" ]; then
+  if ! ephemeral_root_present "${EPHEMERAL_ROOT_DIR}"; then
     githooks_log_info "Ephemeral Mode not installed; nothing to update"
     return 0
   fi
@@ -3581,14 +3580,7 @@ cmd_uninstall_ephemeral() {
     githooks_die "uninstall --mode ephemeral does not accept positional arguments"
   fi
 
-  EPHEMERAL_TARGET_PATH=$(ephemeral_hooks_path_absolute)
-
   ephemeral_uninstall
-
-  if [ -n "${EPHEMERAL_TARGET_PATH}" ]; then
-    githooks_log_info "Ephemeral Mode hooks path cleared: ${EPHEMERAL_TARGET_PATH}"
-  fi
-  githooks_log_info "core.hooksPath restored to its original configuration"
 }
 
 cmd_help() {

@@ -21,6 +21,8 @@
   selection instead of silently keeping only the first hook.
 - Roll back failed installs/updates to their immediate prior configuration, and
   retain active hook assets when uninstall cannot restore a locked Git config.
+- Refuse to adopt or remove an existing Ephemeral Mode root without a valid
+  toolkit manifest, preserving native hooks and their configuration.
 
 ### Added
 - Expanded CLI help to document Ephemeral Mode prerequisites, overlay
