@@ -413,7 +413,11 @@ The `install.sh` script provides several commands to customize its behavior:
 | `hooks list [HOOK]`                          | Summarize installed stubs and staged parts.                                                                                                                               |
 | `config show` / `config set hooks-path PATH` | Inspect or update toolkit configuration.                                                                                                                                  |
 | `help [COMMAND [SUBCOMMAND]]`                | Display MAN-style manuals for commands and subcommands.                                                                                                                   |
-| `uninstall`                                  | Remove runner artifacts and managed stubs while leaving checked-in toolkit files intact.                                                                                  |
+| `uninstall`                                  | Remove managed stubs, runner artifacts, and recorded, unchanged helper copies. |
+
+For standard installs, library copies are recorded locally when installed or
+refreshed. Uninstall keeps checked-in, edited, and symlinked libraries, as well
+as older unrecorded copies. Use `uninstall --dry-run` to see what it will remove.
 
 **Global Flags:**
 

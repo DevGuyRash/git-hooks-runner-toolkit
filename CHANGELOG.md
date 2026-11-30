@@ -3,6 +3,8 @@
 ## [Unreleased]
 
 ### Fixed
+- Standard uninstall preserves user-owned, edited, checked-in, symlinked, and
+  unrecorded helper libraries; unchanged installed copies are still cleaned up.
 - Standard uninstall removes all generated hook stubs and the installed runner,
   including non-default hooks and custom hooks paths, without removing user hooks.
 - Distinguish absent optional hook directories from inaccessible ancestors,

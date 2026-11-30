@@ -10,9 +10,9 @@ SYNOPSIS
     githooks uninstall [OPTIONS]
 
 DESCRIPTION
-    Deletes the shared runner (.githooks/_runner.sh), its library, and any stubs
-    previously installed in .git/hooks by the toolkit. Files not recognised as
-    managed stubs are left untouched to avoid destroying user-managed hooks.
+    Standard Mode removes managed hooks and runner copies. It removes a helper
+    library only if the installer recorded that copy and its contents still
+    match. Checked-in, edited, linked, and unrecorded libraries are kept.
 
     For Ephemeral Mode, the command removes `.git/.githooks/` assets, restores
     the prior `core.hooksPath` recorded in the manifest, and deletes the

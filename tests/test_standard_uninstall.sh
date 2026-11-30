@@ -130,4 +130,133 @@ fi
 [ "$(git config --local --get core.hooksPath)" = .git/custom ] ||
   fail 'ephemeral uninstall did not restore the prior hooks path'
 printf 'ok 5 - standard uninstall leaves ephemeral assets to the explicit mode\n'
-printf '1..5\n'
+init_fixture "$BASE/never-installed"
+hooks='.team hooks'
+git config --local core.hooksPath "$hooks"
+mkdir -p "$hooks/lib" .githooks/lib
+cat > "$BASE/native-library" <<'LIB'
+record_native_hook() { printf 'native hook ran\n' >> native-hook.log; }
+LIB
+for helpers in "$hooks/lib" .githooks/lib; do
+  cp "$BASE/native-library" "$helpers/common.sh"
+  cp "$BASE/native-library" "$helpers/watch-configured-actions.sh"
+done
+cat > "$hooks/pre-commit" <<'HOOK'
+#!/bin/sh
+. "$(dirname "$0")/lib/common.sh"
+record_native_hook
+HOOK
+chmod +x "$hooks/pre-commit"
+commit_file before-uninstall.txt
+"$ROOT/install.sh" uninstall --dry-run > "$BASE/output" 2>&1
+for helpers in "$hooks/lib" .githooks/lib; do
+  for name in common.sh watch-configured-actions.sh; do
+    cmp -s "$BASE/native-library" "$helpers/$name" || fail "dry run changed $helpers/$name"
+    if grep -Fq "DRY-RUN: remove $PWD/$helpers/$name" "$BASE/output"; then
+      fail "dry run would remove the user-owned $helpers/$name"
+    fi
+  done
+done
+"$ROOT/install.sh" uninstall > "$BASE/output" 2>&1
+commit_file after-uninstall.txt || fail 'Git commit failed after uninstall in a repo without a toolkit install'
+[ "$(wc -l < native-hook.log | tr -d '[:space:]')" = 2 ] || fail 'user-owned hook did not run twice'
+for helpers in "$hooks/lib" .githooks/lib; do
+  for name in common.sh watch-configured-actions.sh; do
+    cmp -s "$BASE/native-library" "$helpers/$name" || fail "uninstall changed $helpers/$name"
+  done
+done
+printf 'ok 6 - a native Git hook and its libraries survive dry-run and actual uninstall without a toolkit install\n'
+
+init_fixture "$BASE/edited"
+"$ROOT/install.sh" install --hooks pre-commit > "$BASE/output" 2>&1
+printf '\n# edited by the repository owner\n' >> .git/hooks/lib/common.sh
+cp .git/hooks/lib/common.sh "$BASE/edited-common"
+mv .git/hooks/lib/watch-configured-actions.sh "$BASE/linked-watch"
+ln -s "$BASE/linked-watch" .git/hooks/lib/watch-configured-actions.sh
+git add .githooks/lib/common.sh
+git commit -q -m 'track a helper'
+"$ROOT/install.sh" uninstall --dry-run > "$BASE/output" 2>&1
+for helper in .git/hooks/lib/common.sh .git/hooks/lib/watch-configured-actions.sh .githooks/lib/common.sh; do
+  if grep -Fq "DRY-RUN: remove $PWD/$helper" "$BASE/output"; then
+    fail "dry run would remove protected $helper"
+  fi
+done
+"$ROOT/install.sh" uninstall > "$BASE/output" 2>&1
+cmp -s "$BASE/edited-common" .git/hooks/lib/common.sh || fail 'uninstall changed an owner-edited helper'
+[ -L .git/hooks/lib/watch-configured-actions.sh ] &&
+  cmp -s .git/hooks/lib/watch-configured-actions.sh "$BASE/linked-watch" || fail 'uninstall changed a linked helper'
+git diff --quiet HEAD -- .githooks/lib/common.sh || fail 'uninstall changed a checked-in helper'
+[ ! -e .githooks/lib/watch-configured-actions.sh ] || fail 'uninstall preserved an unmodified helper beside protected ones'
+printf 'ok 7 - only unmodified, untracked, non-link helpers are removed\n'
+
+upgraded="$BASE/updated toolkit"
+mkdir "$upgraded"
+cp "$ROOT/install.sh" "$ROOT/_runner.sh" "$upgraded/"
+cp -R "$ROOT/lib" "$upgraded/"
+printf '\n# new shared library\n' >> "$upgraded/lib/common.sh"
+printf '\n# new watch library\n' >> "$upgraded/lib/watch-configured-actions.sh"
+for phase in checkout-changed update-applied; do
+  init_fixture "$BASE/$phase"
+  "$ROOT/install.sh" install --hooks pre-commit > "$BASE/output" 2>&1
+  uninstaller="$upgraded/install.sh"
+  if [ "$phase" = update-applied ]; then
+    "$upgraded/install.sh" update > "$BASE/output" 2>&1
+    uninstaller="$ROOT/install.sh"
+    cmp -s "$upgraded/lib/common.sh" .git/hooks/lib/common.sh || fail 'update did not copy the newer shared helper'
+  fi
+  cp .git/hooks/lib/common.sh "$BASE/pristine-helper"
+  for helpers in .git/hooks/lib .githooks/lib; do
+    for name in common.sh watch-configured-actions.sh; do
+      [ -f "$helpers/$name" ] || fail "missing installed $helpers/$name"
+    done
+  done
+  "$uninstaller" uninstall --dry-run > "$BASE/output" 2>&1
+  for helpers in .git/hooks/lib .githooks/lib; do
+    for name in common.sh watch-configured-actions.sh; do
+      grep -Fxq "[hook-runner] INFO: DRY-RUN: remove $PWD/$helpers/$name" "$BASE/output" ||
+        fail "dry run omitted managed $helpers/$name ($phase)"
+    done
+  done
+  "$uninstaller" uninstall > "$BASE/output" 2>&1
+  for helpers in .git/hooks/lib .githooks/lib; do
+    for name in common.sh watch-configured-actions.sh; do
+      [ ! -e "$helpers/$name" ] || fail "uninstall left managed $helpers/$name ($phase)"
+    done
+  done
+  # A later file at the same name is not part of the now-removed installation,
+  # even if it has the exact bytes that the toolkit once installed there.
+  cp "$BASE/pristine-helper" .git/hooks/lib/common.sh
+  "$uninstaller" uninstall > "$BASE/output" 2>&1
+  cmp -s "$BASE/pristine-helper" .git/hooks/lib/common.sh || fail "repeat uninstall removed a new file ($phase)"
+done
+printf 'ok 8 - provenance survives source changes, refreshes on update, and is retired on uninstall\n'
+
+init_fixture "$BASE/legacy"
+mkdir -p .git/hooks/lib .githooks/lib
+cp "$ROOT/_runner.sh" .git/hooks/_runner.sh
+printf '#!/bin/sh\n# generated by .githooks-runner; do not edit manually\nset -eu\nexec "%s" "$0" "pre-commit" "$@"\n' \
+  "$PWD/.git/hooks/_runner.sh" > .git/hooks/pre-commit
+chmod +x .git/hooks/pre-commit
+for helpers in .git/hooks/lib .githooks/lib; do
+  cp "$ROOT/lib/common.sh" "$helpers/common.sh"
+  cp "$ROOT/lib/watch-configured-actions.sh" "$helpers/watch-configured-actions.sh"
+done
+"$ROOT/install.sh" uninstall > "$BASE/output" 2>&1
+[ ! -e .git/hooks/pre-commit ] && [ ! -e .git/hooks/_runner.sh ] || fail 'legacy runner or stub was not cleaned up'
+for helpers in .git/hooks/lib .githooks/lib; do
+  for name in common.sh watch-configured-actions.sh; do
+    cmp -s "$ROOT/lib/$name" "$helpers/$name" || fail "uninstall guessed at ownership of legacy $helpers/$name"
+  done
+done
+printf 'ok 9 - ambiguous old libraries are retained while recognizable old stubs are removed\n'
+
+init_fixture "$BASE/retargeted"
+"$ROOT/install.sh" install --hooks pre-commit > "$BASE/output" 2>&1
+mkdir -p 'new hooks/lib'
+cp .git/hooks/lib/common.sh 'new hooks/lib/common.sh'
+git config --local core.hooksPath 'new hooks'
+"$ROOT/install.sh" uninstall > "$BASE/output" 2>&1
+cmp -s "$ROOT/lib/common.sh" 'new hooks/lib/common.sh' || fail 'provenance leaked to the new hooks path'
+[ -f .git/hooks/lib/common.sh ] || fail 'uninstall changed a helper outside the active roots'
+printf 'ok 10 - changing hooks paths cannot transfer helper ownership evidence\n'
+printf '1..10\n'
