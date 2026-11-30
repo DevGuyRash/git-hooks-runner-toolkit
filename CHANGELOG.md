@@ -27,6 +27,8 @@
   toolkit manifest, preserving native hooks and their configuration.
 - Let `config set` choose repository-local or worktree scope explicitly, and
   refuse an ambiguous shared write masked by an effective worktree override.
+- Report Git's common default hooks directory in read-only configuration and
+  hook inventory for linked checkouts without a hooks path override.
 
 ### Added
 - Expanded CLI help to document Ephemeral Mode prerequisites, overlay

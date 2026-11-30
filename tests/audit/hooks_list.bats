@@ -135,3 +135,144 @@ summary() {
   assert_success
   [ "$output" = "$(summary pre-receive yes 1 update yes 0)" ]
 }
+
+write_native_marker() {
+  mkdir -p "${1%/*}"
+  printf '#!/bin/sh\nprintf "%%s\\n" "%s"\n' "$2" >"$1"
+  chmod +x "$1"
+}
+
+prepare_linked_native_inspection() {
+  git_repo_init
+  linked="$GIT_REPO_BASE/linked checkout"
+  git_repo_git worktree add -qb inspection "$linked"
+  nested="$linked/deep folder"
+  mkdir "$nested"
+  linked_git=$(git_repo_git -C "$linked" rev-parse --absolute-git-dir)
+  native_root="$GIT_REPO_WORK/.git/hooks"
+  private_root="$linked_git/hooks"
+  write_native_marker "$native_root/pre-commit" common-native
+  write_native_marker "$private_root/post-merge" inactive-private
+}
+
+inspection_snapshot() {
+  for directory in "$@"; do
+    find "$directory" -type d -print
+    find "$directory" -type f -exec cksum {} ';'
+  done | LC_ALL=C sort
+}
+
+@test 'linked unset config show displays the native common hooks directory from a subdirectory' {
+  prepare_linked_native_inspection
+  inspection_snapshot "$GIT_REPO_WORK" "$linked" >"$GIT_REPO_BASE/before"
+  [ "$(git_repo_git -C "$nested" hook run pre-commit 2>&1)" = common-native ]
+  [ "$(git_repo_git -C "$nested" rev-parse --path-format=absolute --git-path hooks)" = "$native_root" ]
+  for subcommand in show alias; do
+    if [ "$subcommand" = alias ]; then
+      run git_repo_exec "$installer" --repo "$nested" config
+    else
+      run git_repo_exec "$installer" --repo "$nested" config show
+    fi
+    assert_success
+    assert_output_contains "core.hooksPath=<unset>"
+    assert_output_contains "hooks_root=$native_root"
+    assert_output_not_contains "hooks_root=$private_root"
+  done
+  inspection_snapshot "$GIT_REPO_WORK" "$linked" >"$GIT_REPO_BASE/after"
+  cmp "$GIT_REPO_BASE/before" "$GIT_REPO_BASE/after"
+}
+
+@test 'linked unset inventory shows actual common dispatch and omits misleading private hooks' {
+  prepare_linked_native_inspection
+  git_repo_git config --local extensions.worktreeConfig true
+  inspection_snapshot "$GIT_REPO_WORK" "$linked" >"$GIT_REPO_BASE/before"
+  [ "$(git_repo_git -C "$linked" hook run pre-commit 2>&1)" = common-native ]
+  run git_repo_git -C "$linked" hook run post-merge
+  assert_failure
+  run git_repo_exec "$installer" --repo "$linked" hooks list
+  assert_success
+  [ "$output" = "$(summary pre-commit yes 0)" ]
+  run git_repo_exec "$installer" --repo "$linked" hooks
+  assert_success
+  [ "$output" = "$(summary pre-commit yes 0)" ]
+  run git_repo_exec "$installer" --repo "$linked" hooks list pre-commit
+  assert_success
+  [ "$output" = "$(summary pre-commit yes 0)" ]
+  run git_repo_exec "$installer" --repo "$linked" hooks list post-merge
+  assert_success
+  [ "$output" = "$(summary post-merge no 0)" ]
+  inspection_snapshot "$GIT_REPO_WORK" "$linked" >"$GIT_REPO_BASE/after"
+  cmp "$GIT_REPO_BASE/before" "$GIT_REPO_BASE/after"
+}
+
+@test 'linked configured relative and absolute roots and explicit empty behavior stay unchanged' {
+  prepare_linked_native_inspection
+  git_repo_git config --local extensions.worktreeConfig true
+  local relative="configured hook folder" external="$GIT_REPO_BASE/absolute hook folder"
+  write_native_marker "$linked/$relative/pre-commit" relative-native
+  write_native_marker "$external/pre-commit" absolute-native
+
+  git_repo_git -C "$linked" config --worktree core.hooksPath "$relative"
+  inspection_snapshot "$GIT_REPO_WORK" "$linked" "$external" >"$GIT_REPO_BASE/before"
+  run git_repo_exec "$installer" --repo "$nested" config show
+  assert_success
+  assert_output_contains "hooks_root=$linked/$relative"
+  run git_repo_exec "$installer" --repo "$nested" hooks list pre-commit
+  assert_success
+  [ "$output" = "$(summary pre-commit yes 0)" ]
+  [ "$(git_repo_git -C "$nested" hook run pre-commit 2>&1)" = relative-native ]
+  inspection_snapshot "$GIT_REPO_WORK" "$linked" "$external" >"$GIT_REPO_BASE/after"
+  cmp "$GIT_REPO_BASE/before" "$GIT_REPO_BASE/after"
+
+  git_repo_git -C "$linked" config --worktree core.hooksPath "$external"
+  inspection_snapshot "$GIT_REPO_WORK" "$linked" "$external" >"$GIT_REPO_BASE/before"
+  run git_repo_exec "$installer" --repo "$nested" config show
+  assert_success
+  assert_output_contains "hooks_root=$external"
+  run git_repo_exec "$installer" --repo "$nested" hooks list pre-commit
+  assert_success
+  [ "$output" = "$(summary pre-commit yes 0)" ]
+  [ "$(git_repo_git -C "$nested" hook run pre-commit 2>&1)" = absolute-native ]
+  inspection_snapshot "$GIT_REPO_WORK" "$linked" "$external" >"$GIT_REPO_BASE/after"
+  cmp "$GIT_REPO_BASE/before" "$GIT_REPO_BASE/after"
+
+  git_repo_git -C "$linked" config --worktree core.hooksPath ''
+  inspection_snapshot "$GIT_REPO_WORK" "$linked" "$external" >"$GIT_REPO_BASE/before"
+  run git_repo_exec "$installer" --repo "$nested" config show
+  assert_success
+  assert_output_contains "hooks_root=$private_root"
+  assert_output_not_contains "hooks_root=$native_root"
+  run git_repo_exec "$installer" --repo "$nested" hooks list pre-commit
+  assert_success
+  [ "$output" = "$(summary pre-commit no 0)" ]
+  inspection_snapshot "$GIT_REPO_WORK" "$linked" "$external" >"$GIT_REPO_BASE/after"
+  cmp "$GIT_REPO_BASE/before" "$GIT_REPO_BASE/after"
+}
+
+@test 'ordinary, primary, bare, and separate metadata native defaults remain readable' {
+  git_repo_init
+  local separate="$GIT_REPO_BASE/separate checkout" metadata="$GIT_REPO_BASE/git metadata"
+  local sibling="$GIT_REPO_BASE/sibling checkout" checkout expected
+  git_repo_git init --bare -q "$GIT_REPO_REMOTE"
+  git_repo_git init --separate-git-dir "$metadata" -q "$separate"
+  write_native_marker "$GIT_REPO_WORK/.git/hooks/pre-commit" control-native
+  write_native_marker "$GIT_REPO_REMOTE/hooks/pre-commit" control-native
+  write_native_marker "$metadata/hooks/pre-commit" control-native
+
+  for checkout in "$GIT_REPO_WORK" "$GIT_REPO_REMOTE" "$separate" "$GIT_REPO_WORK"; do
+    expected=$(git_repo_git -C "$checkout" rev-parse --path-format=absolute --git-path hooks)
+    inspection_snapshot "$checkout" "$metadata" >"$GIT_REPO_BASE/before"
+    run git_repo_exec "$installer" --repo "$checkout" config show
+    assert_success
+    assert_output_contains "hooks_root=$expected"
+    run git_repo_exec "$installer" --repo "$checkout" hooks list
+    assert_success
+    [ "$output" = "$(summary pre-commit yes 0)" ]
+    [ "$(git_repo_git -C "$checkout" hook run pre-commit 2>&1)" = control-native ]
+    inspection_snapshot "$checkout" "$metadata" >"$GIT_REPO_BASE/after"
+    cmp "$GIT_REPO_BASE/before" "$GIT_REPO_BASE/after"
+    if [ "$checkout" = "$GIT_REPO_WORK" ] && [ ! -d "$sibling" ]; then
+      git_repo_git worktree add -qb inspection-sibling "$sibling"
+    fi
+  done
+}
