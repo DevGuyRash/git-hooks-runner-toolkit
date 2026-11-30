@@ -2314,6 +2314,21 @@ EOF
   fi
 }
 
+# Git resolves its unconfigured default to the common repository's hooks
+# directory. This is for inspection only: writers keep their existing path
+# and ownership policy. An explicitly empty setting is not an absent key.
+inspection_hooks_root() {
+  _inspect_status=0
+  git config --get core.hooksPath >/dev/null 2>&1 || _inspect_status=$?
+  if [ "${_inspect_status}" -ne 1 ]; then
+    printf '%s\n' "${hooks_root}"
+    return 0
+  fi
+  _inspect_common=$(git rev-parse --git-common-dir) || return 1
+  _inspect_common=$(CDPATH='' cd -P -- "${_inspect_common}" && pwd -P) || return 1
+  printf '%s/hooks\n' "${_inspect_common%/}"
+}
+
 hooks_list_inventory_name() {
   case "$1" in
     ''|.*|*.sample|_runner.sh|install.sh|manifest.sh|*/*|*[[:space:]]*) return 1 ;;
@@ -2333,7 +2348,7 @@ hooks_list_check_root() {
 
 hooks_list_discover_names() {
   hooks_list_check_root "${shared_root}" || return 1
-  hooks_list_check_root "${hooks_root}" || return 1
+  hooks_list_check_root "${inventory_hooks_root}" || return 1
   for inventory_dir in "${shared_root%/}"/*.d; do
     [ -d "${inventory_dir}" ] || continue
     inventory_name=${inventory_dir##*/}
@@ -2341,7 +2356,7 @@ hooks_list_discover_names() {
     hooks_list_inventory_name "${inventory_name}" || continue
     printf '%s\n' "${inventory_name}"
   done
-  for inventory_path in "${hooks_root%/}"/*; do
+  for inventory_path in "${inventory_hooks_root%/}"/*; do
     [ -f "${inventory_path}" ] && [ -x "${inventory_path}" ] || continue
     inventory_name=${inventory_path##*/}
     hooks_list_inventory_name "${inventory_name}" || continue
@@ -2359,6 +2374,7 @@ hooks_list_discover_names() {
 }
 
 hooks_list_summary() {
+  inventory_hooks_root=$(inspection_hooks_root) || return 1
   if [ "$#" -gt 0 ]; then
     inventory_names=""
     if hooks_list_inventory_name "$1"; then
@@ -2378,7 +2394,7 @@ hooks_list_summary() {
 
   printf '%s\n' 'HOOK                STUB  PARTS'
   while IFS= read -r inventory_name; do
-    inventory_path="${hooks_root%/}/${inventory_name}"
+    inventory_path="${inventory_hooks_root%/}/${inventory_name}"
     inventory_stub=no
     if [ -f "${inventory_path}" ] && [ -x "${inventory_path}" ]; then
       inventory_stub=yes
@@ -2393,9 +2409,10 @@ EOF
 
 config_show() {
   hooks_path=$(git config --path --get core.hooksPath 2>/dev/null || true)
+  inspection_root=$(inspection_hooks_root) || return 1
   githooks_log_info "core.hooksPath=${hooks_path:-<unset>}"
   githooks_log_info "shared_root=$(githooks_shared_root)"
-  githooks_log_info "hooks_root=$(githooks_hooks_root)"
+  githooks_log_info "hooks_root=${inspection_root}"
 }
 
 config_worktree_enabled() {
