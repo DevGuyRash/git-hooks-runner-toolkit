@@ -29,6 +29,8 @@
   refuse an ambiguous shared write masked by an effective worktree override.
 - Report Git's common default hooks directory in read-only configuration and
   hook inventory for linked checkouts without a hooks path override.
+- Fail a selected YAML watch configuration without jq even if yq is also
+  missing, preserving the existing JSON and unconfigured fallback behavior.
 
 ### Added
 - Expanded CLI help to document Ephemeral Mode prerequisites, overlay
