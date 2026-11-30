@@ -7,20 +7,33 @@ NAME
     githooks config set - Update supported configuration keys.
 
 SYNOPSIS
-    githooks config set hooks-path PATH
+    githooks config set [--local | --worktree] hooks-path PATH
 
 DESCRIPTION
-    Writes the supplied PATH into Git’s core.hooksPath, pointing Git at the
-    shared runner directory. The command echoes the git config invocation before
-    running it, and respects --dry-run when supplied globally.
+    Writes the supplied PATH into Git’s core.hooksPath. By default, writes
+    repository-local configuration, which is shared by worktrees. If the
+    selected checkout uses a worktree-specific value, choose an explicit scope
+    rather than silently changing only the shared value. Global --dry-run
+    previews the chosen write without changing configuration.
 
 OPTIONS
+    --local
+        Write the shared repository configuration, even when an individual
+        worktree overrides it.
+
+    --worktree
+        Write only the selected worktree's configuration. Requires
+        extensions.worktreeConfig to be enabled beforehand.
+
     -h, --help | help
         Display this manual entry.
 
 EXAMPLES
     githooks config set hooks-path .githooks
-        Direct Git to use the staged runner directory within the repository.
+        Set the repository's shared hooks path.
+
+    githooks --repo "/path/linked checkout" config set --worktree hooks-path .githooks
+        Set the hooks path for that checkout only.
 
 SEE ALSO
     githooks config show, git config core.hooksPath

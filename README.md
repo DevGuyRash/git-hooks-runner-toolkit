@@ -412,6 +412,13 @@ If you need to relocate the hooks path, point Git at the shared runner directory
 .githooks/install.sh config set hooks-path .githooks
 ```
 
+The default writes the repository-local value, which is shared by worktrees.
+If the selected checkout uses a worktree-specific `core.hooksPath`, choose
+explicitly: `config set --local hooks-path PATH` changes the shared value,
+while `config set --worktree hooks-path PATH` changes that checkout only.
+`--worktree` requires an already enabled `extensions.worktreeConfig`; the
+toolkit does not enable the extension or migrate existing settings.
+
 The installer will emit the Git commands it runs, and you can combine these subcommands with `--dry-run` during experimentation.
 
 ### Available Commands and Flags

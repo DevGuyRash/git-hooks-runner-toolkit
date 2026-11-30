@@ -25,6 +25,8 @@
   retain active hook assets when uninstall cannot restore a locked Git config.
 - Refuse to adopt or remove an existing Ephemeral Mode root without a valid
   toolkit manifest, preserving native hooks and their configuration.
+- Let `config set` choose repository-local or worktree scope explicitly, and
+  refuse an ambiguous shared write masked by an effective worktree override.
 
 ### Added
 - Expanded CLI help to document Ephemeral Mode prerequisites, overlay
