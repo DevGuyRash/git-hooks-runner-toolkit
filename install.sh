@@ -791,7 +791,21 @@ stage_add_source() {
       stage_path=$(stage_resolve_source_dir "${stage_raw}")
       ;;
   esac
-  stage_append_ordered STAGE_SOURCES_ORDERED "${stage_path}"
+  # Keep source paths in order as newline-delimited records, not shell words.
+  # Compare duplicates literally, without splitting or evaluating paths.
+  while IFS= read -r stage_previous_source; do
+    if [ "${stage_previous_source}" = "${stage_path}" ]; then
+      return 0
+    fi
+  done <<EOF
+${STAGE_SOURCES_ORDERED}
+EOF
+  if [ -n "${STAGE_SOURCES_ORDERED}" ]; then
+    STAGE_SOURCES_ORDERED="${STAGE_SOURCES_ORDERED}
+${stage_path}"
+  else
+    STAGE_SOURCES_ORDERED="${stage_path}"
+  fi
 }
 
 stage_add_hook() {
@@ -1408,7 +1422,8 @@ stage_build_plan() {
   STAGE_PLAN_COUNT=0
   stage_any_source=0
   stage_saved_ifs=$IFS
-  for stage_source in ${STAGE_SOURCES_ORDERED}; do
+  while IFS= read -r stage_source <&3; do
+    [ -n "${stage_source}" ] || continue
     stage_any_source=1
     if [ ! -d "${stage_source}" ]; then
       githooks_log_warn "stage source missing: ${stage_source}"
@@ -1426,7 +1441,9 @@ stage_build_plan() {
       stage_process_file "${stage_candidate}" "${stage_source}"
     done
     set +f
-  done
+  done 3<<EOF
+${STAGE_SOURCES_ORDERED}
+EOF
   IFS=${stage_saved_ifs}
   if [ "${stage_any_source}" -eq 0 ]; then
     githooks_log_warn "stage aborted: no source directories available"
