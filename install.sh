@@ -239,6 +239,52 @@ require_configured_linked_hooks() {
   fi
 }
 
+# Record a copy against its actual directory. Use relative identities inside the
+# repo/Git directory so that moving the repository also moves the receipts.
+standard_helper_location() {
+  _helper_parent=$(CDPATH='' cd -P -- "${1%/*}" 2>/dev/null && pwd -P) || return 1
+  _helper_path="${_helper_parent%/}/${1##*/}"
+  # Use the shell's physical path form for both sides (including Git Bash,
+  # whose Git and shell may spell the same drive path differently).
+  _helper_git_dir=$(CDPATH='' cd -P -- "${shared_repo_git_dir}" && pwd -P) || return 1
+  case "${_helper_path}" in
+    "${_helper_git_dir%/}/"*)
+      printf 'git-dir:%s\n' "${_helper_path#"${_helper_git_dir%/}/"}"
+      ;;
+    *)
+      _helper_root=$(githooks_repo_top) || return 1
+      _helper_root=$(CDPATH='' cd -P -- "${_helper_root}" && pwd -P) || return 1
+      case "${_helper_path}" in
+        "${_helper_root%/}/"*) printf 'worktree:%s\n' "${_helper_path#"${_helper_root%/}/"}" ;;
+        *) printf 'absolute:%s\n' "${_helper_path}" ;;
+      esac
+      ;;
+  esac
+}
+
+standard_helper_receipt_key() {
+  _helper_key_hash=$(printf '%s' "$1" | git hash-object --stdin) || return 1
+  printf 'githooks-helper-v1.path-%s\n' "${_helper_key_hash}"
+}
+
+copy_standard_helper() {
+  _copy_helper_source=$1
+  _copy_helper_target=$2
+  githooks_copy_file "${_copy_helper_source}" "${_copy_helper_target}"
+  # A linked or self-vendored library is not an installed copy.
+  [ -f "${_copy_helper_target}" ] && [ ! -L "${_copy_helper_target}" ] &&
+    [ ! -L "${_copy_helper_target%/*}" ] &&
+    [ ! "${_copy_helper_target}" -ef "${_copy_helper_source}" ] || return 0
+
+  if [ -L "${standard_helper_receipts}" ] ||
+    ! _copy_helper_location=$(standard_helper_location "${_copy_helper_target}") ||
+    ! _copy_helper_key=$(standard_helper_receipt_key "${_copy_helper_location}") ||
+    ! _copy_helper_hash=$(git hash-object --no-filters -- "${_copy_helper_source}") ||
+    ! git config --no-includes --file "${standard_helper_receipts}" --replace-all "${_copy_helper_key}" "${_copy_helper_hash}"; then
+    githooks_log_warn "could not record ${_copy_helper_target}; uninstall will keep unverified libraries"
+  fi
+}
+
 install_runner() {
   shared_root=$(githooks_shared_root)
   lib_target="${shared_root%/}/lib/common.sh"
@@ -253,10 +299,10 @@ install_runner() {
   maybe_run "create library directory ${shared_root%/}/lib" githooks_mkdir_p "${shared_root%/}/lib"
   maybe_run "create hooks library directory ${hooks_lib_dir}" githooks_mkdir_p "${hooks_lib_dir}"
   maybe_run "copy runner to ${hooks_runner_target}" githooks_copy_file "${SCRIPT_DIR}/_runner.sh" "${hooks_runner_target}"
-  maybe_run "copy shared library to ${lib_target}" githooks_copy_file "${SCRIPT_DIR}/lib/common.sh" "${lib_target}"
-  maybe_run "copy watch-configured-actions library to ${watch_lib_target}" githooks_copy_file "${SCRIPT_DIR}/lib/watch-configured-actions.sh" "${watch_lib_target}"
-  maybe_run "copy shared library to ${hooks_lib_target}" githooks_copy_file "${SCRIPT_DIR}/lib/common.sh" "${hooks_lib_target}"
-  maybe_run "copy watch-configured-actions library to ${hooks_watch_lib_target}" githooks_copy_file "${SCRIPT_DIR}/lib/watch-configured-actions.sh" "${hooks_watch_lib_target}"
+  maybe_run "copy shared library to ${lib_target}" copy_standard_helper "${SCRIPT_DIR}/lib/common.sh" "${lib_target}"
+  maybe_run "copy watch-configured-actions library to ${watch_lib_target}" copy_standard_helper "${SCRIPT_DIR}/lib/watch-configured-actions.sh" "${watch_lib_target}"
+  maybe_run "copy shared library to ${hooks_lib_target}" copy_standard_helper "${SCRIPT_DIR}/lib/common.sh" "${hooks_lib_target}"
+  maybe_run "copy watch-configured-actions library to ${hooks_watch_lib_target}" copy_standard_helper "${SCRIPT_DIR}/lib/watch-configured-actions.sh" "${hooks_watch_lib_target}"
   maybe_run "chmod runner ${hooks_runner_target}" githooks_chmod 755 "${hooks_runner_target}"
 }
 
@@ -361,6 +407,59 @@ set -eu' ] || return 0
   fi
 }
 
+standard_helper_is_untracked() {
+  case "$1" in
+    worktree:*)
+      _tracked_helper=$(git --literal-pathspecs -C "$(githooks_repo_top)" ls-files -- "${1#worktree:}" 2>/dev/null) || return 1
+      [ -z "${_tracked_helper}" ]
+      ;;
+    *) return 0 ;;
+  esac
+}
+
+remove_standard_helper() {
+  _remove_helper_target=$1
+  _remove_helper_source=$2
+  if [ ! -f "${standard_helper_receipts}" ] || [ -L "${standard_helper_receipts}" ] ||
+    ! _remove_location=$(standard_helper_location "${_remove_helper_target}") ||
+    ! _remove_key=$(standard_helper_receipt_key "${_remove_location}") ||
+    ! _remove_expected=$(git config --no-includes --file "${standard_helper_receipts}" --get "${_remove_key}" 2>/dev/null); then
+    [ ! -e "${_remove_helper_target}" ] || githooks_log_info "keep ${_remove_helper_target}; no toolkit copy recorded"
+    return 0
+  fi
+
+  _remove_confirmed=0
+  if [ -n "${_remove_expected}" ] && [ -f "${_remove_helper_target}" ] &&
+    [ ! -L "${_remove_helper_target}" ] && [ ! -L "${_remove_helper_target%/*}" ] &&
+    [ ! "${_remove_helper_target}" -ef "${_remove_helper_source}" ] &&
+    standard_helper_is_untracked "${_remove_location}" &&
+    _remove_actual=$(git hash-object --no-filters -- "${_remove_helper_target}" 2>/dev/null) &&
+    [ "${_remove_actual}" = "${_remove_expected}" ]; then
+    _remove_confirmed=1
+  elif [ -e "${_remove_helper_target}" ] || [ -L "${_remove_helper_target}" ]; then
+    githooks_log_info "keep ${_remove_helper_target}; not an unchanged, untracked toolkit copy"
+  fi
+
+  if [ "${DRY_RUN}" -eq 1 ]; then
+    if [ "${_remove_confirmed}" -eq 1 ]; then
+      log_action "DRY-RUN: remove ${_remove_helper_target}"
+      planned_removal=1
+    fi
+    return 0
+  fi
+  # Retire the receipt even if the repository owner keeps the file. A future
+  # file with the same contents should not inherit this installation's claim.
+  if ! git config --no-includes --file "${standard_helper_receipts}" --unset-all "${_remove_key}"; then
+    githooks_log_warn "could not retire the record for ${_remove_helper_target}; leaving the file in place"
+    return 0
+  fi
+  if [ "${_remove_confirmed}" -eq 1 ]; then
+    rm -f "${_remove_helper_target}"
+    performed_removal=1
+    githooks_log_info "removed ${_remove_helper_target}"
+  fi
+}
+
 remove_runner_files() {
   if [ "${shared_root_is_ephemeral:-0}" -eq 1 ]; then
     if [ "${DRY_RUN}" -eq 1 ]; then
@@ -373,8 +472,6 @@ remove_runner_files() {
   runner_source="${SCRIPT_DIR%/}/_runner.sh"
   lib_source="${SCRIPT_DIR%/}/lib/common.sh"
   watch_lib_source="${SCRIPT_DIR%/}/lib/watch-configured-actions.sh"
-  hooks_lib_source_target="${hooks_lib_target}"
-  hooks_watch_lib_source_target="${hooks_watch_lib_target}"
   planned_removal=0
   performed_removal=0
 
@@ -383,64 +480,11 @@ remove_runner_files() {
     remove_runner_copy "${runner_target}"
   fi
 
-  if [ -f "${lib_target}" ]; then
-    if [ -f "${lib_source}" ] && [ "${lib_target}" -ef "${lib_source}" ]; then
-      githooks_log_info "skip removing ${lib_target}; shared with installer source"
-    else
-      if [ "${DRY_RUN}" -eq 1 ]; then
-        log_action "DRY-RUN: remove ${lib_target}"
-        planned_removal=1
-      else
-        rm -f "${lib_target}"
-        performed_removal=1
-        githooks_log_info "removed ${lib_target}"
-      fi
-    fi
-  fi
-
-  if [ -f "${watch_lib_target}" ]; then
-    if [ -f "${watch_lib_source}" ] && [ "${watch_lib_target}" -ef "${watch_lib_source}" ]; then
-      githooks_log_info "skip removing ${watch_lib_target}; shared with installer source"
-    else
-      if [ "${DRY_RUN}" -eq 1 ]; then
-        log_action "DRY-RUN: remove ${watch_lib_target}"
-        planned_removal=1
-      else
-        rm -f "${watch_lib_target}"
-        performed_removal=1
-        githooks_log_info "removed ${watch_lib_target}"
-      fi
-    fi
-  fi
-
-  if [ -f "${hooks_lib_source_target}" ]; then
-    if [ -f "${lib_source}" ] && [ "${hooks_lib_source_target}" -ef "${lib_source}" ]; then
-      githooks_log_info "skip removing ${hooks_lib_source_target}; shared with installer source"
-    else
-      if [ "${DRY_RUN}" -eq 1 ]; then
-        log_action "DRY-RUN: remove ${hooks_lib_source_target}"
-        planned_removal=1
-      else
-        rm -f "${hooks_lib_source_target}"
-        performed_removal=1
-        githooks_log_info "removed ${hooks_lib_source_target}"
-      fi
-    fi
-  fi
-
-  if [ -f "${hooks_watch_lib_source_target}" ]; then
-    if [ -f "${watch_lib_source}" ] && [ "${hooks_watch_lib_source_target}" -ef "${watch_lib_source}" ]; then
-      githooks_log_info "skip removing ${hooks_watch_lib_source_target}; shared with installer source"
-    else
-      if [ "${DRY_RUN}" -eq 1 ]; then
-        log_action "DRY-RUN: remove ${hooks_watch_lib_source_target}"
-        planned_removal=1
-      else
-        rm -f "${hooks_watch_lib_source_target}"
-        performed_removal=1
-        githooks_log_info "removed ${hooks_watch_lib_source_target}"
-      fi
-    fi
+  remove_standard_helper "${lib_target}" "${lib_source}"
+  remove_standard_helper "${watch_lib_target}" "${watch_lib_source}"
+  if [ "${hooks_root}" != "${shared_root}" ]; then
+    remove_standard_helper "${hooks_lib_target}" "${lib_source}"
+    remove_standard_helper "${hooks_watch_lib_target}" "${watch_lib_source}"
   fi
 
   if [ "${DRY_RUN}" -eq 1 ]; then
@@ -1828,9 +1872,9 @@ SYNOPSIS
     githooks uninstall [OPTIONS]
 
 DESCRIPTION
-    Deletes the shared runner (.githooks/_runner.sh), its library, and any stubs
-    previously installed in .git/hooks by the toolkit. Files not recognised as
-    managed stubs are left untouched to avoid destroying user-managed hooks.
+    Standard Mode removes managed hooks and runner copies. It removes a helper
+    library only if the installer recorded that copy and its contents still
+    match. Checked-in, edited, linked, and unrecorded libraries are kept.
 
     For Ephemeral Mode, the command removes `.git/.githooks/` assets, restores
     the prior `core.hooksPath` recorded in the manifest, and deletes the
@@ -2301,6 +2345,7 @@ init_repo_paths() {
   hooks_root=$(githooks_hooks_root)
   shared_root_is_ephemeral=0
   shared_repo_git_dir=$(githooks_repo_git_dir)
+  standard_helper_receipts="${shared_repo_git_dir%/}/githooks-runner-standard-helpers"
   if [ "${shared_root}" = "${shared_repo_git_dir%/}/.githooks/parts" ]; then
     shared_root_is_ephemeral=1
   fi
