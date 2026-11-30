@@ -62,13 +62,17 @@ expect '10-ephemeral
 unset GITHOOKS_EPHEMERAL_PRECEDENCE
 git -C "$repo" config --unset githooks.ephemeral.precedence
 # A modified manifest is data, never executable shell input.
-printf "PRECEDENCE_MODE='invalid'\ntouch '%s'\n" "$SANDBOX/manifest-executed" > "$repo/.git/.githooks/manifest.sh"
+manifest="$repo/.git/.githooks/manifest.sh"
+cp "$manifest" "$SANDBOX/owned-manifest.sh"
+printf "PRECEDENCE_MODE='invalid'\ntouch '%s'\n" "$SANDBOX/manifest-executed" > "$manifest"
 commit
 expect '10-ephemeral
 10-versioned
 20-versioned'
 [ ! -e "$SANDBOX/manifest-executed" ]
 printf 'ok - precedence overrides and untrusted manifest data\n'
+# The later update tests start with an intact, toolkit-owned installation.
+cp "$SANDBOX/owned-manifest.sh" "$manifest"
 
 # Preserve literal backslashes (including escape-like sequences), spaces and n.
 extra="${SANDBOX}/extra n \\notes"
