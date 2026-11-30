@@ -947,7 +947,9 @@ Bootstrap:
   Copies the toolkit into `.githooks/` so the repo can run the CLI/TUI locally.
 
 Update:
-  Refreshes already-installed assets (runner/stubs) and re-syncs staged parts that have a known source (examples/ or hooks/). Use it after you pull new toolkit changes or edit example scripts; it does not overwrite custom parts.
+  Refreshes existing managed stubs and staged parts with a matching source.
+  Standard Mode may create missing runner and library files without activating
+  new hooks or changing Git settings. Use Install for first-time activation.
 
 Stage:
   Add / remove hook parts in `<hooks-root>/<hook>.d/`.

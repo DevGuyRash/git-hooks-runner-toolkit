@@ -57,7 +57,7 @@ COMMAND OVERVIEW
         Provision the runner, stubs, and default hook directories.
 
     update
-        Refresh managed runner assets and staged hook parts without altering user configuration.
+        Refresh toolkit runner assets and matching staged hook parts without changing Git settings.
 
     stage
         Add, remove, or list staged hook parts sourced from directories.

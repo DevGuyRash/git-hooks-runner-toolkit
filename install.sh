@@ -103,7 +103,7 @@ COMMAND OVERVIEW
         Provision the runner, stubs, and default hook directories.
 
     update
-        Refresh managed runner assets and staged hook parts without altering user configuration.
+        Refresh toolkit runner assets and matching staged hook parts without changing Git settings.
 
     stage
         Add, remove, or list staged hook parts sourced from directories.
@@ -1737,11 +1737,14 @@ SYNOPSIS
     githooks update [OPTIONS]
 
 DESCRIPTION
-    Reinstalls the toolkit files already present in the repository without
-    altering Git configuration. The command rewrites managed stub dispatchers,
-    copies the latest shared libraries, and updates any staged hook parts whose
-    basenames match entries under `examples/` or `hooks/`. Custom scripts that
-    do not have a matching source are left untouched.
+    Refreshes toolkit runner assets without changing Git settings. It rewrites
+    existing managed hook stubs and updates staged hook parts whose basenames
+    match entries under `examples/` or `hooks/`. Custom scripts that do not
+    have a matching source are left untouched.
+
+    Standard Mode can create missing runner and library files and record the
+    copies, even if there are no managed stubs. This does not activate new
+    hooks; use `githooks install` for first-time hook activation.
 
     Standard Mode checks runner and library destinations before refreshing any
     files. Unverified or locally modified copies stop the update with a named
@@ -1777,13 +1780,12 @@ OPTIONS
         Display this manual entry.
 
 NOTES
-    The update process preserves user configuration and only touches files
-    previously installed by the toolkit. Staged scripts that lack a matching
-    source remain unchanged.
+    Managed configuration files are left unchanged unless you pass
+    `--refresh-configs`.
 
 EXAMPLES
     githooks update
-        Refresh a standard installation and restage matching example scripts.
+        Refresh standard support files, existing managed stubs, and matching staged parts.
 
     githooks update --mode ephemeral
         Refresh the Ephemeral Mode installation recorded in `.git/.githooks/`.
