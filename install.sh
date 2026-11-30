@@ -233,7 +233,7 @@ require_configured_linked_hooks() {
     return 0
   fi
   _standard_common=$(git rev-parse --git-common-dir) || githooks_die 'Unable to resolve the common Git directory'
-  _standard_common=$(CDPATH='' cd -- "${_standard_common}" && pwd -P) || githooks_die 'Unable to resolve the common Git directory'
+  _standard_common=$(CDPATH='' cd -P -- "${_standard_common}" && pwd -P) || githooks_die 'Unable to resolve the common Git directory'
   if [ "${_standard_common}" != "$(githooks_repo_git_dir)" ]; then
     githooks_die 'Standard hook installation in a linked worktree requires a non-empty core.hooksPath. Git uses a shared default; no files were changed. Configure a worktree-specific path or use Ephemeral Mode. See docs/ephemeral-mode.md.'
   fi

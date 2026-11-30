@@ -99,3 +99,15 @@ TRACE="${TMP}/separate-trace"
 create_commit "${separate}" separate
 grep -qx ran "${TRACE}"
 printf 'ok - a separate Git directory is not mistaken for a linked worktree\n'
+
+# Git follows the symlink before traversing ..; logical shell cd would not.
+mkdir "${TMP}/aliases"
+ln -s "${common}/objects" "${TMP}/aliases/objects"
+physical_common="${TMP}/aliases/objects/.."
+test "$(GIT_COMMON_DIR="${physical_common}" git -C "${main}" rev-parse HEAD)" = "$(git -C "${main}" rev-parse HEAD)"
+GIT_COMMON_DIR="${physical_common}" "${INSTALLER}" --repo "${main}" install --hooks prepare-commit-msg > "${TMP}/output"
+test -x "${common}/hooks/prepare-commit-msg"
+TRACE="${TMP}/physical-common-trace"
+GIT_COMMON_DIR="${physical_common}" create_commit "${main}" physical-common
+grep -qx ran "${TRACE}"
+printf 'ok - ordinary Git metadata reached through a symlink and .. remains ordinary\n'
