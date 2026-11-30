@@ -227,6 +227,18 @@ ensure_parent_dir() {
   githooks_mkdir_p "${ensure_dir}"
 }
 
+require_configured_linked_hooks() {
+  _standard_path=$(git config --path --get core.hooksPath 2>/dev/null || true)
+  if [ -n "$(_githooks_trim "${_standard_path}")" ]; then
+    return 0
+  fi
+  _standard_common=$(git rev-parse --git-common-dir) || githooks_die 'Unable to resolve the common Git directory'
+  _standard_common=$(CDPATH='' cd -P -- "${_standard_common}" && pwd -P) || githooks_die 'Unable to resolve the common Git directory'
+  if [ "${_standard_common}" != "$(githooks_repo_git_dir)" ]; then
+    githooks_die 'Standard hook installation in a linked worktree requires a non-empty core.hooksPath. Git uses a shared default; no files were changed. Configure a worktree-specific path or use Ephemeral Mode. See docs/ephemeral-mode.md.'
+  fi
+}
+
 install_runner() {
   shared_root=$(githooks_shared_root)
   lib_target="${shared_root%/}/lib/common.sh"
@@ -2441,6 +2453,7 @@ cmd_install() {
     HOOKS="${ALL_HOOKS}"
   fi
 
+  require_configured_linked_hooks
   install_runner
   for hook in ${HOOKS}; do
     create_parts_dir "${hook}"

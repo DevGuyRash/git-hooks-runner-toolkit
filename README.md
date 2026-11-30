@@ -186,6 +186,12 @@ By default this installs a curated subset of Git hooks. To explicitly control wh
 .githooks/install.sh install --hooks pre-commit,post-merge
 ```
 
+Standard `install` in a linked worktree requires a non-empty `core.hooksPath`.
+Git's default hooks directory is shared, so the toolkit stops before writing
+instead of changing the shared hooks. Use a worktree-specific hooks path with
+Git worktree configuration already enabled, or follow the
+[Ephemeral Mode instructions for linked worktrees](docs/ephemeral-mode.md#linked-worktrees-and-configuration-scope).
+
 To see what was installed, you can run:
 
 ```bash
