@@ -368,6 +368,11 @@ For a high-level summary of hooks, stubs, and part counts, run:
 .githooks/install.sh hooks list
 ```
 
+`STUB` is `yes` when the hook's executable file is present at Git's active
+hooks path, whether toolkit-managed or native. `PARTS` counts staged scripts;
+a hook can have staged parts without an active stub. Git's `*.sample` files
+and toolkit support files are not hooks.
+
 All of these commands accept `-n/--dry-run` so you can preview actions before making changes.
 
 ### Refreshing toolkit assets (when to use `update`)
