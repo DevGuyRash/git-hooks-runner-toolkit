@@ -280,6 +280,9 @@ Then, you can stage parts with the `stage add` subcommand:
 .githooks/install.sh stage add <your-scripts-directory>
 ```
 
+Custom relative source paths are resolved from the directory containing
+`install.sh`, not the current directory. Quote any path that contains spaces.
+
 You can also add the included examples:
 
 ```bash
