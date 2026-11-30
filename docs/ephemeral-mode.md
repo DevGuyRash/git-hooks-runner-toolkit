@@ -106,6 +106,10 @@ when using `--force`. If native hooks already use that location or a manifest is
 missing, preserve the files and inspect the hooks path before moving or repairing
 anything. An absent ephemeral root is a no-op for update and uninstall.
 
+`stage add` uses the same ownership check for the active Ephemeral Mode root.
+Newly created dispatchers are recorded as managed, so `update --mode ephemeral`
+can recreate them without changing staged parts or claiming existing native hooks.
+
 Older manifests without `PREVIOUS_CORE_HOOKS_PATH_SET` remain supported: a nonempty
 saved path is restored, and an empty path is treated as unset. They cannot identify
 an originally explicit empty value. If an older reinstall has already overwritten

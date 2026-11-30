@@ -238,6 +238,48 @@ ephemeral_manifest_write() {
   githooks_chmod 600 "${_ephemeral_manifest}"
 }
 
+# Staging may enroll a new dispatcher only in the active installation whose
+# own config scope still points to the recorded path.
+ephemeral_stage_manifest() (
+  _stage_root=$(ephemeral_root_dir)
+  _stage_manifest="${_stage_root}/manifest.sh"
+  [ "$1" = "${_stage_root}" ] ||
+    githooks_die 'The active hooks path is not this Ephemeral Mode installation; restore its hooks path before staging.'
+  ephemeral_check_root_ownership || return 1
+  [ "${EPHEMERAL_ROOT_OWNED}" -eq 1 ] ||
+    githooks_die 'Ephemeral Mode staging requires its own regular manifest.'
+  # The shared guard admits valid owned roots; rewriting the manifest also
+  # needs exactly one line so it cannot change an ambiguous managed list.
+  [ "$(grep -c '^MANAGED_HOOKS=' "${_stage_manifest}")" = 1 ] ||
+    githooks_die 'Invalid Ephemeral Mode manifest; cannot record staged dispatchers.'
+  ephemeral_prepare_config_scope || return 1
+  _stage_recorded_path=$(ephemeral_manifest_get ACTIVE_CORE_HOOKS_PATH) ||
+    githooks_die 'Ephemeral Mode manifest does not record an active hooks path.'
+  if [ -z "${_stage_recorded_path}" ] || [ "$(ephemeral_current_hooks_path)" != "${_stage_recorded_path}" ]; then
+    githooks_die 'The recorded active hooks path is not configured in this Ephemeral Mode scope.'
+  fi
+  printf '%s\n' "${_stage_manifest}"
+)
+
+# Update only the managed list. Do not re-snapshot the original Git config
+# or rewrite neighboring manifest fields as a side effect of staging.
+ephemeral_record_staged_dispatcher() (
+  _stage_manifest=$(ephemeral_stage_manifest "$1") || return 1
+  _stage_managed=$(ephemeral_manifest_get MANAGED_HOOKS) || return 1
+  case " ${_stage_managed} " in
+    *" $2 "*) return 0 ;;
+  esac
+  _stage_managed="${_stage_managed:+${_stage_managed} }$2"
+  _stage_temp=$(mktemp "${_stage_manifest}.stage.XXXXXX") || return 1
+  trap 'rm -f "${_stage_temp}"' EXIT
+  STAGED_MANAGED_LINE="MANAGED_HOOKS=$(ephemeral_shell_quote "${_stage_managed}")" awk '
+    /^MANAGED_HOOKS=/ { print ENVIRON["STAGED_MANAGED_LINE"]; next }
+    { print }
+  ' "${_stage_manifest}" >"${_stage_temp}" || return 1
+  [ ! -L "${_stage_manifest}" ] && [ -f "${_stage_manifest}" ] || return 1
+  mv "${_stage_temp}" "${_stage_manifest}"
+)
+
 ephemeral_set_core_hooks_path() {
   _ephemeral_target=$1
   if ephemeral_in_dry_run; then
