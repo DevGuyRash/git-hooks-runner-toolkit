@@ -2215,9 +2215,10 @@ stage_list_parts_for_hook() {
     githooks_die "list requires hook name"
   fi
   _list_hook=$1
-  _list_parts=$(githooks_list_parts "${_list_hook}")
+  _list_parts=$(githooks_list_parts "${_list_hook}") || return 1
+  # An empty hook is a successful scan; the caller owns the empty message.
   if [ -z "${_list_parts}" ]; then
-    return 1
+    return 0
   fi
   stage_newline=$(printf '\n_')
   stage_old_ifs=$IFS
@@ -2240,26 +2241,31 @@ stage_list_all_parts() {
   STAGE_LIST_PRINTED=0
   STAGE_LIST_HEADER_SHOWN=0
   stage_root=$(githooks_shared_root)
-  if [ ! -d "${stage_root}" ]; then
+  if githooks_probe_parts_dir "${stage_root}"; then
+    :
+  else
+    [ "$?" -eq 1 ] || return 1
     githooks_log_info "no hook parts staged"
     return 0
   fi
-  stage_dirs=$(LC_ALL=C find "${stage_root}" -mindepth 1 -maxdepth 1 -type d -name '*.d' -print 2>/dev/null | LC_ALL=C sort)
-  if [ -z "${stage_dirs}" ]; then
-    githooks_log_info "no hook parts staged"
-    return 0
+  # Handle the scan separately so a successful sort cannot hide its failure.
+  stage_dirs=$(LC_ALL=C find "${stage_root}" -mindepth 1 -maxdepth 1 -type d -name '*.d' -print) || {
+    githooks_log_error "unable to enumerate staged hook directories in ${stage_root}"
+    return 1
+  }
+  if [ -n "${stage_dirs}" ]; then
+    stage_dirs=$(printf '%s\n' "${stage_dirs}" | LC_ALL=C sort) || {
+      githooks_log_error "unable to sort staged hook directories in ${stage_root}"
+      return 1
+    }
+    while IFS= read -r stage_dir; do
+      stage_hook_name=$(basename "${stage_dir}")
+      stage_hook_name=${stage_hook_name%.d}
+      stage_list_parts_for_hook "${stage_hook_name}" || return 1
+    done <<EOF
+${stage_dirs}
+EOF
   fi
-  stage_newline=$(printf '\n_')
-  stage_old_ifs=$IFS
-  IFS=${stage_newline%_}
-  set -f
-  for stage_dir in ${stage_dirs}; do
-    stage_hook_name=$(basename "${stage_dir}")
-    stage_hook_name=${stage_hook_name%.d}
-    stage_list_parts_for_hook "${stage_hook_name}"
-  done
-  set +f
-  IFS=${stage_old_ifs}
   if [ "${STAGE_LIST_PRINTED}" -eq 0 ]; then
     githooks_log_info "no hook parts staged"
   fi
@@ -3259,7 +3265,8 @@ cmd_stage_list() {
   STAGE_LIST_HEADER_SHOWN=0
   STAGE_LIST_PRINTED=0
   if [ -n "${stage_list_hook}" ]; then
-    if ! stage_list_parts_for_hook "${stage_list_hook}"; then
+    stage_list_parts_for_hook "${stage_list_hook}" || return 1
+    if [ "${STAGE_LIST_PRINTED}" -eq 0 ]; then
       githooks_log_info "no hook parts staged for ${stage_list_hook}"
     fi
     return 0
@@ -3269,8 +3276,7 @@ cmd_stage_list() {
 
 cmd_stage() {
   if [ "$#" -eq 0 ]; then
-    cmd_stage_list
-    return 0
+    set -- list
   fi
   stage_subcommand=$1
   shift
