@@ -17,6 +17,8 @@
 - Preserve the original local `core.hooksPath` value and presence across repeated
   ephemeral installs and updates, so uninstall restores default, inherited, custom,
   and explicitly empty configurations correctly.
+- Install and refresh every hook in Ephemeral Mode's comma-separated `--hooks`
+  selection instead of silently keeping only the first hook.
 - Roll back failed installs/updates to their immediate prior configuration, and
   retain active hook assets when uninstall cannot restore a locked Git config.
 
