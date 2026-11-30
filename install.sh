@@ -2093,20 +2093,33 @@ NAME
     githooks config set - Update supported configuration keys.
 
 SYNOPSIS
-    githooks config set hooks-path PATH
+    githooks config set [--local | --worktree] hooks-path PATH
 
 DESCRIPTION
-    Writes the supplied PATH into Git’s core.hooksPath, pointing Git at the
-    shared runner directory. The command echoes the git config invocation before
-    running it, and respects --dry-run when supplied globally.
+    Writes the supplied PATH into Git’s core.hooksPath. By default, writes
+    repository-local configuration, which is shared by worktrees. If the
+    selected checkout uses a worktree-specific value, choose an explicit scope
+    rather than silently changing only the shared value. Global --dry-run
+    previews the chosen write without changing configuration.
 
 OPTIONS
+    --local
+        Write the shared repository configuration, even when an individual
+        worktree overrides it.
+
+    --worktree
+        Write only the selected worktree's configuration. Requires
+        extensions.worktreeConfig to be enabled beforehand.
+
     -h, --help | help
         Display this manual entry.
 
 EXAMPLES
     githooks config set hooks-path .githooks
-        Direct Git to use the staged runner directory within the repository.
+        Set the repository's shared hooks path.
+
+    githooks --repo "/path/linked checkout" config set --worktree hooks-path .githooks
+        Set the hooks path for that checkout only.
 
 SEE ALSO
     githooks config show, git config core.hooksPath
@@ -2385,6 +2398,43 @@ config_show() {
   githooks_log_info "hooks_root=$(githooks_hooks_root)"
 }
 
+config_worktree_enabled() {
+  [ "$(git config --local --bool --get extensions.worktreeConfig 2>/dev/null || true)" = true ]
+}
+
+config_require_unmasked_local_write() {
+  config_worktree_enabled || return 0
+  # Follow Git's effective read scope, regardless of the checkout layout or
+  # value. Even an empty value or one supplied by an include can mask --local.
+  if _cfg_read=$(git config --show-scope --get core.hooksPath 2>/dev/null); then
+    case "${_cfg_read}" in
+      "worktree$(printf '\t')"*) ;;
+      *) return 0 ;;
+    esac
+  else
+    _cfg_status=$?
+    if [ "${_cfg_status}" -eq 129 ]; then
+      # Older Git has --worktree but not --show-scope. Preserve a present
+      # worktree setting conservatively rather than falling through to local.
+      _cfg_status=0
+      git config --worktree --includes --get core.hooksPath >/dev/null 2>&1 || _cfg_status=$?
+    fi
+    case "${_cfg_status}" in
+      0) ;;
+      1) return 0 ;;
+      *) githooks_die 'Cannot inspect the targeted worktree configuration; no settings were changed.' ;;
+    esac
+  fi
+  githooks_die 'The target has a worktree override for core.hooksPath. Use --worktree to change this checkout or --local to change the shared value.'
+}
+
+config_select_scope() {
+  if [ -n "${cfg_scope}" ] && [ "${cfg_scope}" != "$1" ]; then
+    githooks_die 'config set: --local and --worktree are mutually exclusive'
+  fi
+  cfg_scope=$1
+}
+
 config_set() {
   if [ "$#" -lt 2 ]; then
     githooks_die "config set requires key and value"
@@ -2393,7 +2443,20 @@ config_set() {
   cfg_value=$2
   case "${cfg_key}" in
     hooks-path)
-      maybe_run "set core.hooksPath ${cfg_value}" git config core.hooksPath "${cfg_value}"
+      case "${3:-}" in
+        --worktree)
+          config_worktree_enabled ||
+            githooks_die 'config set --worktree requires extensions.worktreeConfig=true; no settings were changed.'
+          maybe_run "set core.hooksPath ${cfg_value} (--worktree)" git config --worktree -- core.hooksPath "${cfg_value}"
+          ;;
+        --local)
+          maybe_run "set core.hooksPath ${cfg_value} (--local, shared)" git config --local -- core.hooksPath "${cfg_value}"
+          ;;
+        *)
+          config_require_unmasked_local_write || return 1
+          maybe_run "set core.hooksPath ${cfg_value}" git config --local -- core.hooksPath "${cfg_value}"
+          ;;
+      esac
       ;;
     *)
       githooks_die "unknown config key: ${cfg_key}"
@@ -3471,14 +3534,26 @@ cmd_config() {
       ;;
     set)
       shift
-      if [ "$#" -gt 0 ]; then
+      cfg_scope=''
+      while [ "$#" -gt 0 ]; do
         case "$1" in
           help|-h|--help)
             print_config_set_usage
             return 0
             ;;
+          --local|--worktree)
+            config_select_scope "$1"
+            shift
+            ;;
+          --)
+            shift
+            break
+            ;;
+          *)
+            break
+            ;;
         esac
-      fi
+      done
       if [ "$#" -lt 2 ]; then
         githooks_die "config set requires key and value"
       fi
@@ -3487,6 +3562,10 @@ cmd_config() {
       shift 2
       while [ "$#" -gt 0 ]; do
         case "$1" in
+          --local|--worktree)
+            config_select_scope "$1"
+            shift
+            ;;
           -h|--help|help)
             print_config_set_usage
             return 0
@@ -3506,7 +3585,7 @@ cmd_config() {
       if [ "$#" -gt 0 ]; then
         githooks_die "unexpected argument for config set: $1"
       fi
-      config_set "${cfg_key}" "${cfg_value}"
+      config_set "${cfg_key}" "${cfg_value}" "${cfg_scope}"
       ;;
     *)
       githooks_die "unknown config subcommand: $1"
