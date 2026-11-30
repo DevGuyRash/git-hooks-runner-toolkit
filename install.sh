@@ -478,6 +478,14 @@ install_runner() {
   standard_runner_assets install_standard_copy
 }
 
+write_stub_contents() {
+  githooks_stub_body "${hooks_runner_target}" "$1" || return 1
+  if [ "${shared_root_is_ephemeral}" -eq 0 ]; then
+    # Preserve the original header used by older uninstallers.
+    printf '%s\n' "${STANDARD_RUNTIME_STUB_MARKER}"
+  fi
+}
+
 write_stub() {
   stub_hook=$1
   stub_path="${hooks_root%/}/${stub_hook}"
@@ -490,11 +498,7 @@ write_stub() {
     return 0
   fi
   tmp_stub="${stub_path}.tmp"
-  githooks_stub_body "${hooks_runner_target}" "${stub_hook}" >"${tmp_stub}"
-  if [ "${shared_root_is_ephemeral}" -eq 0 ]; then
-    # Preserve the original header used by older uninstallers.
-    printf '%s\n' "${STANDARD_RUNTIME_STUB_MARKER}" >>"${tmp_stub}"
-  fi
+  write_stub_contents "${stub_hook}" >"${tmp_stub}"
   mv "${tmp_stub}" "${stub_path}"
   githooks_chmod 755 "${stub_path}"
 }
@@ -1293,7 +1297,22 @@ stage_ensure_stub() {
     fi
     return 0
   fi
+  stage_register=0
+  if [ "${STAGE_EPHEMERAL_TRACKING}" -eq 1 ] && [ ! -e "${stage_stub_path}" ] && [ ! -L "${stage_stub_path}" ]; then
+    stage_register=1
+  fi
   write_stub "${stage_hook}"
+  if [ "${stage_register}" -eq 1 ]; then
+    if [ -L "${stage_stub_path}" ] || ! write_stub_contents "${stage_hook}" | cmp -s - "${stage_stub_path}"; then
+      githooks_die "the new dispatcher for ${stage_hook} changed before its Ephemeral Mode ownership could be recorded"
+    fi
+    if ! ephemeral_record_staged_dispatcher "${hooks_root%/}" "${stage_hook}"; then
+      if [ ! -L "${stage_stub_path}" ] && write_stub_contents "${stage_hook}" | cmp -s - "${stage_stub_path}"; then
+        rm -f "${stage_stub_path}"
+      fi
+      githooks_die "could not record the staged dispatcher for ${stage_hook} in the Ephemeral Mode manifest"
+    fi
+  fi
 }
 
 stage_files_identical() {
@@ -1473,6 +1492,15 @@ stage_finish_no_plan() {
 
 run_stage() {
   stage_reset_state
+  # Verify active ephemeral ownership before staging can write either parts or
+  # their support files. A dormant manifest must not claim native hooks.
+  STAGE_EPHEMERAL_TRACKING=0
+  stage_ephemeral_root=$(ephemeral_root_dir)
+  if [ "${shared_root_is_ephemeral}" -eq 1 ] || [ "${hooks_root%/}" = "${stage_ephemeral_root}" ] ||
+    [ -e "${stage_ephemeral_root}/manifest.sh" ] || [ -L "${stage_ephemeral_root}/manifest.sh" ]; then
+    ephemeral_stage_manifest "${hooks_root%/}" >/dev/null || return 1
+    STAGE_EPHEMERAL_TRACKING=1
+  fi
   if [ "${STAGE_LEGACY_USED}" -eq 1 ]; then
     githooks_log_warn "stage: legacy selector syntax detected; prefer positional sources with --hook/--name filters"
   fi
@@ -1487,13 +1515,12 @@ run_stage() {
   fi
   stage_sort_plan_if_needed
   stage_emit_plan_summary
-  # Standard stage uses the same preflight even during a dry run.
   trap 'stage_cleanup_plan' EXIT
   install_runner
-  trap - EXIT
   if [ "${DRY_RUN}" -eq 1 ]; then
     githooks_log_info "stage dry-run complete"
     stage_cleanup_plan
+    trap - EXIT
     return 0
   fi
   while IFS='|' read -r plan_hook plan_name plan_source plan_rel plan_file; do
@@ -1508,6 +1535,7 @@ run_stage() {
   done <"${STAGE_PLAN_FILE}"
   stage_install_required_configs
   stage_cleanup_plan
+  trap - EXIT
   githooks_log_info "stage complete: ${STAGE_COPY_COUNT} file(s) updated"
   if [ "${STAGE_SKIP_IDENTICAL}" -gt 0 ]; then
     githooks_log_info "stage skipped ${STAGE_SKIP_IDENTICAL} identical file(s)"

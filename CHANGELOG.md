@@ -19,6 +19,8 @@
   and explicitly empty configurations correctly.
 - Install and refresh every hook in Ephemeral Mode's comma-separated `--hooks`
   selection instead of silently keeping only the first hook.
+- Record dispatchers created by staging in the active Ephemeral Mode manifest
+  so refresh can restore them without taking ownership of an existing native hook.
 - Roll back failed installs/updates to their immediate prior configuration, and
   retain active hook assets when uninstall cannot restore a locked Git config.
 - Refuse to adopt or remove an existing Ephemeral Mode root without a valid
