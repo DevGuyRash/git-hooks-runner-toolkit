@@ -17,7 +17,7 @@ if [ ! -x "${INSTALL_SH}" ]; then
   exit 1
 fi
 
-TOOLKIT_VERSION=$(${INSTALL_SH} -V 2>/dev/null || printf 'githooks-runner unknown')
+TOOLKIT_VERSION=$("${INSTALL_SH}" -V 2>/dev/null || printf 'githooks-runner unknown')
 DEFAULT_MODE="standard"
 DEFAULT_OVERLAY="ephemeral-first"
 DRY_RUN=0

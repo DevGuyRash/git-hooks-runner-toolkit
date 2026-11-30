@@ -95,6 +95,34 @@ test_version_matches_installer() {
   return 0
 }
 
+test_version_matches_installer_in_spaced_toolkit() {
+  sandbox=$(mktemp -d "${TMPDIR:-/tmp}/tui-version.XXXXXX") || {
+    TEST_FAILURE_DIAG='failed to create sandbox'
+    return 1
+  }
+  toolkit="${sandbox}/toolkit with spaces"
+  target="${sandbox}/target with spaces"
+  if failure=$(
+    mkdir -p "${toolkit}/tui" "${target}" &&
+      cp -p "${INSTALLER}" "${toolkit}/install.sh" &&
+      cp -R "${REPO_ROOT}/lib" "${toolkit}/lib" &&
+      cp -p "${TUI}" "${toolkit}/tui/githooks-tui.sh" &&
+      cd "${target}" || exit 1
+    TUI="${toolkit}/tui/githooks-tui.sh"
+    INSTALLER="${toolkit}/install.sh"
+    test_version_matches_installer || {
+      printf '%s\n' "${TEST_FAILURE_DIAG}"
+      exit 1
+    }
+  ); then
+    rm -rf "${sandbox}"
+    return 0
+  fi
+  rm -rf "${sandbox}"
+  TEST_FAILURE_DIAG="${failure:-failed to prepare spaced toolkit fixture}"
+  return 1
+}
+
 test_menu_accepts_carriage_return() {
   TEST_FAILURE_DIAG=''
   output=$(printf '10\r\n' | "${TUI}" 2>/dev/null || true)
@@ -196,9 +224,10 @@ test_tui_bootstrap_vendors_toolkit() {
   return 0
 }
 
-tap_plan 6
+tap_plan 7
 run_test 'TUI help output includes header and usage' test_help_output
 run_test 'TUI --version matches installer version' test_version_matches_installer
+run_test 'TUI --version works from a spaced toolkit and target path' test_version_matches_installer_in_spaced_toolkit
 run_test 'TUI accepts carriage-return input for menu selection' test_menu_accepts_carriage_return
 run_test 'TUI help pages return to menus' test_help_pages_do_not_exit_early
 run_test 'TUI runs install commands in the current working directory' test_tui_targets_cwd_repo
