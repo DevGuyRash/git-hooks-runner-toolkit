@@ -4,14 +4,16 @@ githooks hooks list --help
 0
 # stdout
 NAME
-    githooks hooks list - Summarise managed hooks and staged script counts.
+    githooks hooks list - Summarise hooks and staged script counts.
 
 SYNOPSIS
     githooks hooks list [HOOK]
 
 DESCRIPTION
-    For each managed hook, print whether a stub exists and how many parts are
-    staged. Provide a HOOK to narrow the report to a single entry.
+    Show toolkit-managed hooks and active native hooks with staged part counts.
+    STUB is yes for an executable hook file at Git's active hooks path.
+    Git samples and toolkit support files are omitted. Provide a HOOK to
+    narrow the report to a single entry.
 
 OPTIONS
     -h, --help | help
@@ -19,7 +21,7 @@ OPTIONS
 
 EXAMPLES
     githooks hooks list
-        Review every managed hook and the number of staged scripts.
+        Review detected hooks and their staged script counts.
 
     githooks hooks list pre-commit
         Inspect only the pre-commit hook.
