@@ -312,6 +312,13 @@ watch_actions_load_config_rules() {
 
   case "${ext}" in
     yml|yaml)
+      # A selected YAML config without jq must fail, even if yq is also
+      # missing. Check before the existing missing-yq fallback.
+      if ! command -v jq >/dev/null 2>&1; then
+        githooks_log_error "watch-configured-actions: jq is required for YAML and JSON configs"
+        WATCH_ACTIONS_CONFIG_LOAD_DIAG="missing-jq"
+        return 1
+      fi
       if ! command -v yq >/dev/null 2>&1; then
         githooks_log_warn "watch-configured-actions example: yq not found; skipping ${config_path}"
         WATCH_ACTIONS_CONFIG_LOAD_DIAG="missing-yq"
@@ -338,13 +345,6 @@ watch_actions_load_config_rules() {
       ;;
   esac
 
-  if ! command -v jq >/dev/null 2>&1; then
-    githooks_log_error "watch-configured-actions: jq is required for YAML and JSON configs"
-    WATCH_ACTIONS_CONFIG_LOAD_DIAG="missing-jq"
-    # YAML previously needed only yq. Do not silently bypass configured hooks
-    # when upgrading without this newly required normalizer.
-    return 1
-  fi
   # Validate the entire document before appending rules. Commands are base64
   # records, not shell text: quotes, tabs, newlines and backslashes survive the
   # line-oriented storage without evaluation or TSV escape reinterpretation.

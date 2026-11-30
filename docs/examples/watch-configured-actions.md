@@ -136,7 +136,8 @@ continue_on_error=true
 - YAML additionally requires [Mike Farah `yq` v4](https://mikefarah.gitbook.io/yq/)
   with `eval -o=json` support (not the Python tool with the same name). YAML is
   converted to JSON before the common rule validation and serialization step.
-  A YAML config without jq fails the hook rather than silently bypassing its rules.
+  A selected YAML config without jq fails the hook regardless of whether yq
+  is installed, rather than bypassing its rules.
 - A config is one array of rule objects. Names and patterns cannot contain ASCII
   control characters; commands must be strings without NUL. Commands preserve
   quotes, backslashes, tabs and multiline shell text, and execute only after a

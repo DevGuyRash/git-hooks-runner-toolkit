@@ -130,9 +130,26 @@ commit_fixture after || fail 'protected project edit no longer works'
 [ "$(wc -l < native.log | tr -d '[:space:]')" = 2 ] || fail 'native hook failed to run twice'
 printf 'ok 7 - edited managed libraries are protected before any other artifact is refreshed\n'
 
+# Do not mistake current (receipt-managed) watcher bytes for the historical
+# pre-receipt library when setting up the legacy upgrade cases.
+legacy_watch="$ROOT/tests/fixtures/legacy-runtime/watch-configured-actions.sh"
+case "$(git hash-object --no-filters -- "$legacy_watch")" in
+  763af66fb70e6bed5651cd30a0030e265ada23f3|3d6c4b8c388682f39e00548eb51aebae470c8d3e2907ee7533d945be9f052c80)
+    ;;
+  *) fail 'the pinned pre-receipt watch library fixture changed' ;;
+esac
+same_legacy="$BASE/unchanged legacy runtime"
+mkdir "$same_legacy"
+cp "$ROOT/install.sh" "$ROOT/_runner.sh" "$same_legacy/"
+cp -R "$ROOT/lib" "$same_legacy/"
+cp "$legacy_watch" "$same_legacy/lib/watch-configured-actions.sh"
+
 for kind in recorded legacy legacy-no-op; do
   init_fixture "$kind"
-  "$INSTALLER" stage add "$BASE/parts" > "$BASE/output" 2>&1
+  case "$kind" in
+    recorded) "$INSTALLER" stage add "$BASE/parts" > "$BASE/output" 2>&1 ;;
+    *) "$same_legacy/install.sh" stage add "$BASE/parts" > "$BASE/output" 2>&1 ;;
+  esac
   commit_fixture before || fail 'original managed hook did not run'
   if [ "$kind" != recorded ]; then
     # Prior installs wrote these exact assets and the four-line stub, without
@@ -144,8 +161,10 @@ for kind in recorded legacy legacy-no-op; do
     mv "$BASE/$kind" "$BASE/moved $kind"
     cd "$BASE/moved $kind"
     if [ "$kind" = legacy-no-op ]; then
-      "$INSTALLER" update > "$BASE/output" 2>&1 || fail 'unchanged legacy migration failed'
+      "$same_legacy/install.sh" update > "$BASE/output" 2>&1 || fail 'unchanged legacy migration failed'
       cmp -s "$ROOT/_runner.sh" .git/hooks/_runner.sh || fail 'unchanged migration rewrote the runner'
+      cmp -s "$legacy_watch" .git/hooks/lib/watch-configured-actions.sh ||
+        fail 'unchanged migration rewrote the pinned legacy watch library'
       grep -Fq 'githooks-runtime: receipts-v1' .git/hooks/pre-commit || fail 'legacy stub was not refreshed'
     fi
   fi

@@ -107,3 +107,86 @@ for missing in jq yq; do
   )
 done
 printf 'ok - missing jq and yq reported without partial rules\n'
+
+# Exercise the actual example entry point with no configured commands. A
+# selected YAML document must not become optional just because yq is missing.
+log_repo="$TG_BASE/log-only watch fixture"
+log_home="$TG_BASE/log-watch-home"
+mkdir -p "$log_repo" "$log_home/.config"
+ghr_init_repo "$log_repo" "$log_home"
+printf '%s\n' 'synthetic changed input' >"$log_repo/target"
+ghr_git "$log_repo" "$log_home" add -- target
+cat >"$log_repo/log-only watch.yml" <<'YAML'
+- name: YAML log-only
+  patterns: ["target"]
+YAML
+printf '%s\n' '[{"name":"JSON log-only","patterns":["target"]}]' >"$log_repo/log-only watch.json"
+
+# Each PATH has ordinary utilities, but only the intended parser tools.
+for count in all onlyjq onlyyq none; do
+  shim="$TG_BASE/log-path-$count"
+  mkdir "$shim"
+  for tool in awk basename cat cut dirname git grep head mktemp rm sed sh sort tr uniq wc; do
+    ln -s "$(command -v "$tool")" "$shim/$tool"
+  done
+  case "$count" in all|onlyjq) ln -s "$(command -v jq)" "$shim/jq" ;; esac
+  case "$count" in all|onlyyq) ln -s "$(command -v yq)" "$shim/yq" ;; esac
+done
+watch_cli="$ROOT/examples/watch-configured-actions-pre-commit.sh"
+inline_log=$(printf 'name=inline log-only\npatterns=target\n')
+log_snapshot() {
+  find "$log_repo" -type d -print
+  find "$log_repo" -type f -exec cksum {} ';' | LC_ALL=C sort
+}
+log_snapshot >"$TG_BASE/before-watch-cli"
+run_log_watch() {
+  parsers=$1
+  selected=$2
+  inline=$3
+  watch_status=0
+  ghr_in_repo "$log_repo" "$log_home" \
+    "PATH=$TG_BASE/log-path-$parsers" GITHOOKS_HOOK_NAME=pre-commit \
+    "GITHOOKS_WATCH_CONFIG=$selected" "WATCH_INLINE_RULES=$inline" "$watch_cli" \
+    >"$TG_BASE/watch-cli.log" 2>&1 || watch_status=$?
+  log_snapshot >"$TG_BASE/after-watch-cli"
+  cmp "$TG_BASE/before-watch-cli" "$TG_BASE/after-watch-cli"
+  ! grep -Eq 'running configured commands|executing \(' "$TG_BASE/watch-cli.log"
+}
+
+run_log_watch all 'log-only watch.yml' ''
+[ "$watch_status" = 0 ]
+grep -q 'YAML log-only matched' "$TG_BASE/watch-cli.log"
+for parsers in onlyyq none; do
+  run_log_watch "$parsers" 'log-only watch.yml' "$inline_log"
+  if [ "$watch_status" != 1 ]; then
+    printf 'Expected selected YAML without jq to fail (parser set %s); got %s\n' \
+      "$parsers" "$watch_status" >&2
+    cat "$TG_BASE/watch-cli.log" >&2
+    exit 1
+  fi
+  grep -q 'jq is required for YAML and JSON configs' "$TG_BASE/watch-cli.log"
+  ! grep -q 'inline log-only matched' "$TG_BASE/watch-cli.log"
+done
+
+# Preserve the intentionally softer paths and their actual fallback receipts.
+run_log_watch onlyjq 'log-only watch.yml' "$inline_log"
+[ "$watch_status" = 0 ]
+grep -q 'continuing without central config (missing-yq)' "$TG_BASE/watch-cli.log"
+grep -q 'inline log-only matched' "$TG_BASE/watch-cli.log"
+
+run_log_watch none 'log-only watch.json' "$inline_log"
+[ "$watch_status" = 0 ]
+grep -q 'continuing without central config (missing-jq)' "$TG_BASE/watch-cli.log"
+grep -q 'inline log-only matched' "$TG_BASE/watch-cli.log"
+
+run_log_watch onlyjq 'log-only watch.json' ''
+[ "$watch_status" = 0 ]
+grep -q 'JSON log-only matched' "$TG_BASE/watch-cli.log"
+
+run_log_watch none '' ''
+[ "$watch_status" = 0 ]
+grep -q 'no rules configured' "$TG_BASE/watch-cli.log"
+run_log_watch none '' "$inline_log"
+[ "$watch_status" = 0 ]
+grep -q 'inline log-only matched' "$TG_BASE/watch-cli.log"
+printf 'ok - actual watch CLI keeps missing jq fatal only for selected YAML\n'
