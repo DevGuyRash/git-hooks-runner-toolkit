@@ -2811,8 +2811,8 @@ cmd_install_ephemeral() {
 
   EPHEMERAL_MODE_HOOKS=$(printf '%s\n' "${EPHEMERAL_MODE_HOOKS}" | tr '\n' ' ')
 
-  # shellcheck disable=SC2086
-  ephemeral_install ${EPHEMERAL_MODE_HOOKS}
+  # The lifecycle API takes a single argument containing the selected hook list.
+  ephemeral_install "${EPHEMERAL_MODE_HOOKS}"
 
   EPHEMERAL_ACTIVE_PATH=$(ephemeral_hooks_path_absolute)
   EPHEMERAL_PRECEDENCE_MODE=$(ephemeral_precedence_mode)
@@ -2885,8 +2885,7 @@ cmd_update_ephemeral() {
 
   EPHEMERAL_MANAGED_HOOKS=$(ephemeral_manifest_get MANAGED_HOOKS || true)
   if [ -n "${EPHEMERAL_MANAGED_HOOKS}" ]; then
-    # shellcheck disable=SC2086
-    ephemeral_refresh ${EPHEMERAL_MANAGED_HOOKS}
+    ephemeral_refresh "${EPHEMERAL_MANAGED_HOOKS}"
   else
     ephemeral_refresh
   fi

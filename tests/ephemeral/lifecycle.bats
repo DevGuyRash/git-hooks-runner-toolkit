@@ -60,6 +60,64 @@ teardown() {
   assert_overlay_precedence install-ephemeral 'ephemeral-first'
 }
 
+@test 'ephemeral comma selection dispatches every hook through refresh, reinstall, and restore' {
+  local native_path='.git/previous hooks'
+  local active_path="${GIT_REPO_WORK}/.git/.githooks"
+  local versioned_path="${GIT_REPO_WORK}/.githooks"
+  mkdir -p "${GIT_REPO_WORK}/${native_path}" "${versioned_path}/pre-commit.d" "${versioned_path}/post-merge.d"
+  printf '#!/bin/sh\nprintf "native post-merge\\n"\n' > "${GIT_REPO_WORK}/${native_path}/post-merge"
+  printf '#!/bin/sh\nprintf "versioned pre-commit\\n"\n' > "${versioned_path}/pre-commit.d/10-test.sh"
+  printf '#!/bin/sh\nprintf "versioned post-merge\\n"\n' > "${versioned_path}/post-merge.d/10-test.sh"
+  chmod +x "${GIT_REPO_WORK}/${native_path}/post-merge" "${versioned_path}/pre-commit.d/10-test.sh" "${versioned_path}/post-merge.d/10-test.sh"
+  git_repo_git config --local core.hooksPath "${native_path}"
+
+  run git_repo_exec "${INSTALLER_BIN}" install --mode ephemeral --hooks pre-commit,post-merge
+  assert_success
+  [ -x "${active_path}/pre-commit" ]
+  [ -x "${active_path}/post-merge" ]
+  grep -qx "MANAGED_HOOKS='pre-commit post-merge'" "${active_path}/manifest.sh"
+  run git_repo_git hook run pre-commit
+  assert_success
+  assert_output_contains 'versioned pre-commit'
+  run git_repo_git hook run post-merge -- 0
+  assert_success
+  assert_output_contains 'versioned post-merge'
+  assert_output_not_contains 'native post-merge'
+
+  # Refresh must recreate the second managed stub, not just leave an old copy.
+  printf '#!/bin/sh\nexit 77\n' > "${active_path}/post-merge"
+  run git_repo_exec "${INSTALLER_BIN}" update --mode ephemeral
+  assert_success
+  grep -qx "MANAGED_HOOKS='pre-commit post-merge'" "${active_path}/manifest.sh"
+  run git_repo_git hook run post-merge -- 0
+  assert_success
+  assert_output_contains 'versioned post-merge'
+
+  run git_repo_exec "${INSTALLER_BIN}" install --mode ephemeral
+  assert_success
+  grep -qx "MANAGED_HOOKS='pre-commit post-merge'" "${active_path}/manifest.sh"
+  run git_repo_exec "${INSTALLER_BIN}" uninstall --mode ephemeral
+  assert_success
+  [ "$(git_repo_git config --local --get core.hooksPath)" = "${native_path}" ]
+  [ ! -e "${active_path}" ]
+  [ -x "${versioned_path}/pre-commit.d/10-test.sh" ]
+  [ -x "${versioned_path}/post-merge.d/10-test.sh" ]
+  run git_repo_git hook run post-merge -- 0
+  assert_success
+  assert_output_contains 'native post-merge'
+  assert_output_not_contains 'versioned post-merge'
+}
+
+@test 'a repeated hooks option retains the last list and its order' {
+  run git_repo_exec "${INSTALLER_BIN}" install --mode ephemeral --hooks commit-msg --hooks=post-merge,pre-commit
+  assert_success
+  local active_path="${GIT_REPO_WORK}/.git/.githooks"
+  [ ! -e "${active_path}/commit-msg" ]
+  [ -x "${active_path}/post-merge" ]
+  [ -x "${active_path}/pre-commit" ]
+  grep -qx "MANAGED_HOOKS='post-merge pre-commit'" "${active_path}/manifest.sh"
+}
+
 @test 'ephemeral assets persist across git reset --hard' {
   run git_repo_exec "${INSTALLER_BIN}" install --mode ephemeral --hooks pre-commit
   assert_success
