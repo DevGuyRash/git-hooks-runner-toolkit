@@ -37,6 +37,31 @@ ephemeral_manifest_path() {
   printf '%s/manifest.sh\n' "$(ephemeral_root_dir)"
 }
 
+ephemeral_root_present() {
+  [ -e "$1" ] || [ -L "$1" ]
+}
+
+# The reserved path is not proof of ownership. Never adopt an existing
+# native directory, or follow a linked root/manifest to claim its contents.
+ephemeral_check_root_ownership() {
+  EPHEMERAL_ROOT_OWNED=0
+  _ephemeral_ownership_root=$(ephemeral_root_dir)
+  if ! ephemeral_root_present "${_ephemeral_ownership_root}"; then
+    return 0
+  fi
+  _ephemeral_ownership_manifest="${_ephemeral_ownership_root}/manifest.sh"
+  if [ -L "${_ephemeral_ownership_root}" ] || [ ! -d "${_ephemeral_ownership_root}" ] ||
+    [ -L "${_ephemeral_ownership_manifest}" ] || [ ! -f "${_ephemeral_ownership_manifest}" ] ||
+    [ "$(ephemeral_manifest_get INSTALL_MODE || true)" != ephemeral ] ||
+    [ -z "$(ephemeral_manifest_get VERSION || true)" ] ||
+    [ -z "$(ephemeral_manifest_get ACTIVE_CORE_HOOKS_PATH || true)" ] ||
+    ! ephemeral_manifest_get PREVIOUS_CORE_HOOKS_PATH >/dev/null ||
+    ! ephemeral_manifest_get MANAGED_HOOKS >/dev/null; then
+    githooks_die "Refusing Ephemeral Mode changes at ${_ephemeral_ownership_root}: the existing path has no valid toolkit-owned ephemeral manifest. Preserve it or move it aside manually before trying again. No files or settings were changed."
+  fi
+  EPHEMERAL_ROOT_OWNED=1
+}
+
 # Git's --local config is shared by linked worktrees. Never migrate that
 # shared configuration implicitly, or let --worktree silently fall back to it.
 ephemeral_prepare_config_scope() {
@@ -145,7 +170,9 @@ ephemeral_shell_quote() {
 ephemeral_manifest_get() {
   _ephemeral_key=$1
   _ephemeral_manifest=$(ephemeral_manifest_path)
-  if [ ! -f "${_ephemeral_manifest}" ]; then
+  # Some CLI paths consult the manifest before checking lifecycle ownership.
+  # Even these read-only lookups must not follow an unowned link.
+  if [ -L "${_ephemeral_manifest%/*}" ] || [ -L "${_ephemeral_manifest}" ] || [ ! -f "${_ephemeral_manifest}" ]; then
     return 1
   fi
   _ephemeral_line=$(grep -E "^${_ephemeral_key}=" "${_ephemeral_manifest}" 2>/dev/null | tail -1 || true)
@@ -334,6 +361,7 @@ ephemeral_install_cleanup() {
 }
 
 ephemeral_install_common() {
+  ephemeral_check_root_ownership
   ephemeral_prepare_config_scope
   _ephemeral_action=$1
   shift
@@ -365,7 +393,11 @@ ephemeral_install_common() {
   trap 'ephemeral_install_cleanup' EXIT INT TERM HUP
 
   _ephemeral_root=$(ephemeral_root_dir)
-  if [ ! -d "${_ephemeral_root}" ] && ! ephemeral_in_dry_run; then
+  if [ "${EPHEMERAL_ROOT_OWNED}" -eq 0 ] && ! ephemeral_in_dry_run; then
+    # Reserve a fresh path without mkdir -p: a directory that appeared
+    # after the ownership check must not be adopted or removed on rollback.
+    mkdir -m 700 "${_ephemeral_root}" ||
+      githooks_die "Could not create a fresh Ephemeral Mode root at ${_ephemeral_root}; no existing files were adopted."
     EPHEMERAL_INSTALL_ROOT_CREATED=1
   fi
   ephemeral_copy_runner_assets
@@ -408,9 +440,10 @@ ephemeral_uninstall_cleanup() {
 }
 
 ephemeral_uninstall() {
+  ephemeral_check_root_ownership
   _ephemeral_manifest=$(ephemeral_manifest_path)
   _ephemeral_root=$(ephemeral_root_dir)
-  if [ ! -f "${_ephemeral_manifest}" ] && [ ! -d "${_ephemeral_root}" ]; then
+  if [ "${EPHEMERAL_ROOT_OWNED}" -eq 0 ]; then
     githooks_log_info 'Ephemeral Mode not installed; nothing to uninstall'
     return 0
   fi
@@ -441,5 +474,11 @@ ephemeral_uninstall() {
 
   EPHEMERAL_UNINSTALL_GUARD=0
   trap - EXIT INT TERM HUP
-  githooks_log_info 'Ephemeral Mode uninstall complete'
+  if ephemeral_in_dry_run; then
+    githooks_log_info 'Ephemeral Mode uninstall preview complete; no files or settings changed'
+  else
+    githooks_log_info "Ephemeral Mode hooks path cleared: ${_ephemeral_root}"
+    githooks_log_info 'core.hooksPath restored to its original configuration'
+    githooks_log_info 'Ephemeral Mode uninstall complete'
+  fi
 }

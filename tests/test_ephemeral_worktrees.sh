@@ -126,10 +126,16 @@ for location in main linked; do
     cp "$gitdir/config.worktree" "$base/worktree.config"
     run_installer update --dry-run
     run_installer uninstall --dry-run
+    grep -q 'DRY-RUN: remove' "$S/install.log"
+    if grep -Eq 'hooks path cleared|core.hooksPath restored to its original configuration' "$S/install.log"; then
+      echo 'Uninstall preview claimed to have changed configuration' >&2
+      exit 1
+    fi
     cmp "$base/manifest" "$managed/manifest.sh"
     cmp "$base/worktree.config" "$gitdir/config.worktree"
     all_commits active
     run_installer uninstall
+    grep -q 'core.hooksPath restored to its original configuration' "$S/install.log"
     [ ! -e "$managed" ]
     original_config
     all_commits "$original"
@@ -180,6 +186,11 @@ for state in absent empty custom; do
   git -C "$target" config --worktree --unset core.hooksPath 2>/dev/null || true
   prior "$state"
   run_installer uninstall
+  grep -q 'Ephemeral Mode not installed; nothing to uninstall' "$S/install.log"
+  if grep -Eq 'hooks path cleared|core.hooksPath restored to its original configuration' "$S/install.log"; then
+    echo 'Absent ephemeral root claimed to have changed configuration' >&2
+    exit 1
+  fi
   original_config
   all_commits "$original"
   cmp "$ROOT/examples/config/watch-configured-actions.yml" "$base/shared hooks/config/watch-configured-actions.yml"
@@ -191,6 +202,92 @@ for state in absent empty custom; do
   cmp "$ROOT/examples/config/watch-configured-actions.yml" "$base/shared hooks/config/watch-configured-actions.yml"
 done
 printf 'ok - no-install and repeated uninstall preserve inherited shared support config\n'
+
+for scope in inherited worktree; do
+  setup "unowned-$scope"
+  select_target "$a"
+  original=shared
+  if [ "$scope" = inherited ]; then
+    git -C "$main" config --local core.hooksPath "$managed"
+  else
+    git -C "$target" config --worktree core.hooksPath "$managed"
+    original=native
+    cp "$gitdir/config.worktree" "$base/worktree.config"
+  fi
+  cp "$main/.git/config" "$base/shared.config"
+  hook "$managed/pre-commit" "$original"
+  cp "$managed/pre-commit" "$base/owned-hook"
+  printf 'native user configuration\n' > "$managed/native.conf"
+  cp "$managed/native.conf" "$base/owned-support"
+  [ ! -e "$managed/manifest.sh" ]
+  all_commits "$original"
+  for action in uninstall install update; do
+    for preview in dry-run actual; do
+      if [ "$preview" = dry-run ]; then set -- --dry-run; else set --; fi
+      if [ "$action" = install ] || [ "$action" = update ]; then set -- "$@" --force; fi
+      if run_installer "$action" "$@"; then
+        echo "Unowned $scope root accepted $action ($preview)" >&2
+        exit 1
+      fi
+      grep -q 'Refusing Ephemeral Mode changes' "$S/install.log"
+      cmp "$base/owned-hook" "$managed/pre-commit"
+      cmp "$base/owned-support" "$managed/native.conf"
+      [ -x "$managed/pre-commit" ] && [ ! -e "$managed/manifest.sh" ] && [ ! -e "$managed/_runner.sh" ]
+      if [ "$scope" = inherited ]; then
+        [ ! -e "$gitdir/config.worktree" ]
+      else
+        cmp "$base/worktree.config" "$gitdir/config.worktree"
+      fi
+      all_commits "$original"
+    done
+  done
+  printf 'ok - unowned %s native root refuses lifecycle changes without disabling Git hooks\n' "$scope"
+done
+
+for shape in invalid-manifest linked-manifest linked-root dangling-root; do
+  setup "$shape"
+  select_target "$a"
+  hook "$base/native storage/pre-commit" native
+  authored="$base/toolkit-looking manifest"
+  {
+    printf "VERSION='1'\nINSTALL_MODE='ephemeral'\nCORE_HOOKS_PATH_SCOPE='worktree'\n"
+    printf "ACTIVE_CORE_HOOKS_PATH='%s'\n" "$managed"
+    printf "PREVIOUS_CORE_HOOKS_PATH=''\n"
+  } > "$authored"
+  cp "$authored" "$base/manifest.backup"
+  case $shape in
+    invalid-manifest)
+      hook "$managed/pre-commit" native
+      printf "INSTALL_MODE='ephemeral'\n" > "$managed/manifest.sh"
+      cp "$managed/manifest.sh" "$base/invalid.backup"
+      ;;
+    linked-manifest)
+      hook "$managed/pre-commit" native
+      ln -s "$authored" "$managed/manifest.sh"
+      ;;
+    linked-root)
+      cp "$authored" "$base/native storage/manifest.sh"
+      ln -s "$base/native storage" "$managed"
+      ;;
+    dangling-root) ln -s "$base/missing native root" "$managed" ;;
+  esac
+  # Keep dispatch through the repository's original shared path; the
+  # unexpected destination need not be active to deserve preservation.
+  for action in install update uninstall; do
+    if run_installer "$action"; then echo "$shape accepted $action" >&2; exit 1; fi
+    grep -q 'Refusing Ephemeral Mode changes' "$S/install.log"
+    cmp "$base/manifest.backup" "$authored"
+    [ ! -e "$gitdir/config.worktree" ] && [ ! -e "$managed/_runner.sh" ]
+    case $shape in
+      invalid-manifest) cmp "$base/invalid.backup" "$managed/manifest.sh" ;;
+      linked-manifest) [ -L "$managed/manifest.sh" ] ;;
+      linked-root) [ -L "$managed" ] && cmp "$authored" "$managed/manifest.sh" ;;
+      dangling-root) [ -L "$managed" ] && [ ! -e "$managed" ] ;;
+    esac
+    all_commits shared
+  done
+  printf 'ok - %s stays unowned through all lifecycle commands\n' "$shape"
+done
 
 for location in main linked; do
   setup "disabled-$location"
@@ -206,7 +303,11 @@ for location in main linked; do
   git -C "$main" config extensions.worktreeConfig true
   cp "$main/.git/config" "$base/shared.config"
   mkdir -p "$managed"
-  printf "PREVIOUS_CORE_HOOKS_PATH=''\nMANAGED_HOOKS='pre-commit'\n" > "$managed/manifest.sh"
+  {
+    printf "VERSION='1'\nINSTALL_MODE='ephemeral'\n"
+    printf "ACTIVE_CORE_HOOKS_PATH='%s'\n" "$managed"
+    printf "PREVIOUS_CORE_HOOKS_PATH=''\nMANAGED_HOOKS='pre-commit'\n"
+  } > "$managed/manifest.sh"
   cp "$managed/manifest.sh" "$base/manifest"
   for action in install update uninstall; do
     if run_installer "$action"; then echo 'Ambiguous legacy install accepted' >&2; exit 1; fi
