@@ -3,6 +3,8 @@
 ## [Unreleased]
 
 ### Fixed
+- Standard uninstall removes all generated hook stubs and the installed runner,
+  including non-default hooks and custom hooks paths, without removing user hooks.
 - Distinguish absent optional hook directories from inaccessible ancestors,
   dangling links, and non-directory paths before dispatch. Follow hook-directory
   symlinks without following symlinked child parts.
