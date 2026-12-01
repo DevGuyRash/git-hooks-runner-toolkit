@@ -2386,6 +2386,8 @@ hooks_list_summary() {
   if [ "$#" -gt 0 ]; then
     inventory_names=""
     if hooks_list_inventory_name "$1"; then
+      # Exact lookup requires search permission, not permission to enumerate.
+      githooks_probe_parts_dir "${inventory_hooks_root}" || [ "$?" -eq 1 ] || return 1
       inventory_names=$1
     fi
   else
