@@ -840,32 +840,36 @@ stage_add_hook() {
   fi
 }
 
-stage_add_name() {
-  stage_name=$1
-  if [ -z "${stage_name}" ]; then
+stage_add_name_filter() {
+  stage_name_pattern=$(printf '%s' "$1" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+  if [ -z "${stage_name_pattern}" ]; then
     return 0
   fi
-  case "${stage_name}" in
-    *,*)
-      stage_saved_ifs=$IFS
-      IFS=','
-      set -f
-      set -- ${stage_name}
-      set +f
-      IFS=${stage_saved_ifs}
-      for stage_piece in "$@"; do
-        stage_trim=$(printf '%s' "${stage_piece}" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
-        if [ -n "${stage_trim}" ]; then
-          stage_add_name "${stage_trim}"
-        fi
-      done
+  # Store patterns as records so neither IFS nor the cwd interprets them.
+  while IFS= read -r stage_previous_pattern; do
+    if [ "${stage_previous_pattern}" = "${stage_name_pattern}" ]; then
       return 0
-      ;;
-  esac
-  stage_trim=$(printf '%s' "${stage_name}" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
-  if [ -n "${stage_trim}" ]; then
-    stage_append_ordered STAGE_NAME_FILTERS_ORDERED "${stage_trim}"
+    fi
+  done <<EOF
+${STAGE_NAME_FILTERS_ORDERED}
+EOF
+  if [ -n "${STAGE_NAME_FILTERS_ORDERED}" ]; then
+    STAGE_NAME_FILTERS_ORDERED="${STAGE_NAME_FILTERS_ORDERED}
+${stage_name_pattern}"
+  else
+    STAGE_NAME_FILTERS_ORDERED="${stage_name_pattern}"
   fi
+}
+
+stage_add_name() {
+  stage_name_list=$1
+  while [ -n "${stage_name_list}" ]; do
+    stage_add_name_filter "${stage_name_list%%,*}"
+    case "${stage_name_list}" in
+      *,*) stage_name_list=${stage_name_list#*,} ;;
+      *) stage_name_list="" ;;
+    esac
+  done
 }
 
 stage_parse_legacy_selector() {
@@ -1272,11 +1276,13 @@ stage_name_allowed() {
   if [ -z "${STAGE_NAME_FILTERS_ORDERED}" ]; then
     return 0
   fi
-  for stage_name_filter in ${STAGE_NAME_FILTERS_ORDERED}; do
+  while IFS= read -r stage_name_filter; do
     if stage_name_matches_filter "${stage_basename}" "${stage_name_filter}"; then
       return 0
     fi
-  done
+  done <<EOF
+${STAGE_NAME_FILTERS_ORDERED}
+EOF
   return 1
 }
 
@@ -1366,16 +1372,7 @@ stage_copy_part() {
 }
 
 stage_name_filtered_out() {
-  stage_basename=$1
-  if [ -z "${STAGE_NAME_FILTERS_ORDERED}" ]; then
-    return 1
-  fi
-  for stage_name_filter in ${STAGE_NAME_FILTERS_ORDERED}; do
-    if stage_name_matches_filter "${stage_basename}" "${stage_name_filter}"; then
-      return 1
-    fi
-  done
-  return 0
+  ! stage_name_allowed "$1"
 }
 
 stage_process_file() {
