@@ -771,6 +771,63 @@ test_stage_list_outputs_entries() {
   cleanup_and_return "$parsed_base" "$rc"
 }
 
+test_stage_list_matches_supported_directory_symlinks() {
+  TEST_FAILURE_DIAG='failed to initialize staged-directory fixture'
+  tuple=$(ghr_mk_sandbox) || return 1
+  parse_tuple "$tuple"
+  trap 'ghr_cleanup_sandbox "$parsed_base"' EXIT
+  list_log="$parsed_base/symlink-list.out"
+  rc=0
+
+  if ! (
+    ghr_init_repo "$parsed_repo" "$parsed_home" || exit 1
+    shared="$parsed_repo/.githooks"
+    linked="$parsed_base/shared parts"
+    hidden="$parsed_base/hidden parts"
+    empty="$parsed_base/empty parts"
+    mkdir -p "$linked/nested" "$hidden" "$empty" "$shared/post-merge.d" \
+      "$shared/workspace-preflight.d" || exit 1
+    for path in "$linked/20-later.sh" "$linked/10-first.sh" \
+      "$linked/nested/99-nested.sh" "$hidden/05-hidden.sh" \
+      "$shared/post-merge.d/30-ordinary.sh" \
+      "$shared/workspace-preflight.d/40-custom.sh" "$parsed_base/ignored.sh"; do
+      printf '#!/bin/sh\nexit 0\n' >"$path" && chmod 755 "$path" || exit 1
+    done
+    : >"$shared/not-a-dir.d" || exit 1
+    ln -s "$linked" "$shared/pre-commit.d" &&
+      ln -s "$hidden" "$shared/.private.d" &&
+      ln -s "$empty" "$shared/empty-hook.d" &&
+      ln -s "$parsed_base/missing" "$shared/broken.d" &&
+      ln -s "$parsed_base/ignored.sh" "$shared/file-hook.d" &&
+      ln -s "$parsed_base/ignored.sh" "$linked/00-symlinked-script.sh" || exit 1
+
+    expected=$(printf 'HOOK\tPART\n.private\t05-hidden.sh\npost-merge\t30-ordinary.sh\npre-commit\t10-first.sh\npre-commit\t20-later.sh\nworkspace-preflight\t40-custom.sh')
+    actual=$(ghr_in_repo "$parsed_repo" "$parsed_home" "$INSTALLER" stage list) || exit 1
+    if [ "$actual" != "$expected" ]; then
+      printf 'unexpected unfiltered stage listing:\n%s\n' "$actual"
+      exit 1
+    fi
+    actual=$(ghr_in_repo "$parsed_repo" "$parsed_home" "$INSTALLER" --dry-run stage list) || exit 1
+    [ "$actual" = "$expected" ] || exit 1
+    actual=$(ghr_in_repo "$parsed_repo" "$parsed_home" "$INSTALLER" stage list pre-commit) || exit 1
+    [ "$actual" = "$(printf 'HOOK\tPART\npre-commit\t10-first.sh\npre-commit\t20-later.sh')" ] || exit 1
+    actual=$(ghr_in_repo "$parsed_repo" "$parsed_home" "$INSTALLER" stage list empty-hook) || exit 1
+    [ "$actual" = '[hook-runner] INFO: no hook parts staged for empty-hook' ] || exit 1
+    for hook in broken file-hook not-a-dir; do
+      if actual=$(ghr_in_repo "$parsed_repo" "$parsed_home" "$INSTALLER" stage list "$hook" 2>&1); then
+        printf 'explicitly requested invalid hook directory succeeded: %s\n' "$hook"
+        exit 1
+      fi
+      printf '%s\n' "$actual" | grep -q 'hook directory path is not a usable directory' || exit 1
+    done
+  ) >"$list_log" 2>&1; then
+    TEST_FAILURE_DIAG=$(cat "$list_log")
+    rc=1
+  fi
+
+  cleanup_and_return "$parsed_base" "$rc"
+}
+
 test_global_help_and_version() {
   TEST_FAILURE_DIAG=''
   tuple=$(ghr_mk_sandbox) || {
@@ -956,7 +1013,7 @@ test_install_repo_flag_targets_repo() {
   cleanup_and_return "$parsed_base" "$rc"
 }
 
-TOTAL_TESTS=19
+TOTAL_TESTS=20
 
 tap_plan "$TOTAL_TESTS"
 
@@ -987,6 +1044,7 @@ run_test 'stage unstage removes matching parts' test_unstage_removes_matching_pa
 run_test 'stage unstage --dry-run reports plan without changes' test_unstage_dry_run_preserves_files
 run_test 'uninstall retains vendored library for restaging' test_uninstall_does_not_remove_vendored_library
 run_test 'stage list prints header and entries' test_stage_list_outputs_entries
+run_test 'stage list includes supported directory links and keeps listing boundaries' test_stage_list_matches_supported_directory_symlinks
 run_test 'global help and version flags respond' test_global_help_and_version
 run_test 'hooks list pre-commit shows summary' test_hooks_list_specific
 run_test 'stage help supports MAN output' test_stage_help_subcommands

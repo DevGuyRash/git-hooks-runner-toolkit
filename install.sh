@@ -2294,7 +2294,8 @@ stage_list_all_parts() {
     return 0
   fi
   # Handle the scan separately so a successful sort cannot hide its failure.
-  stage_dirs=$(LC_ALL=C find "${stage_root}" -mindepth 1 -maxdepth 1 -type d -name '*.d' -print) || {
+  stage_dirs=$(LC_ALL=C find "${stage_root}" -mindepth 1 -maxdepth 1 \
+    \( -type d -o -type l \) -name '*.d' -print) || {
     githooks_log_error "unable to enumerate staged hook directories in ${stage_root}"
     return 1
   }
@@ -2304,6 +2305,7 @@ stage_list_all_parts() {
       return 1
     }
     while IFS= read -r stage_dir; do
+      [ -d "${stage_dir}" ] || continue
       stage_hook_name=$(basename "${stage_dir}")
       stage_hook_name=${stage_hook_name%.d}
       stage_list_parts_for_hook "${stage_hook_name}" || return 1
