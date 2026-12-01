@@ -228,8 +228,7 @@ ensure_parent_dir() {
 }
 
 require_configured_linked_hooks() {
-  _standard_path=$(git config --path --get core.hooksPath 2>/dev/null || true)
-  if [ -n "$(_githooks_trim "${_standard_path}")" ]; then
+  if [ -n "$(_githooks_trim "$1")" ]; then
     return 0
   fi
   _standard_common=$(git rev-parse --git-common-dir) || githooks_die 'Unable to resolve the common Git directory'
@@ -237,6 +236,18 @@ require_configured_linked_hooks() {
   if [ "${_standard_common}" != "$(githooks_repo_git_dir)" ]; then
     githooks_die 'Standard hook installation in a linked worktree requires a non-empty core.hooksPath. Git uses a shared default; no files were changed. Configure a worktree-specific path or use Ephemeral Mode. See docs/ephemeral-mode.md.'
   fi
+}
+
+require_matching_standard_hooks_target() {
+  [ -n "$1" ] || return 0
+  _standard_configured_root=$(literal_configured_hooks_root "$1") ||
+    githooks_die 'unable to resolve the configured hooks directory; no files were changed'
+  if [ "${_standard_configured_root}" = "${hooks_root}" ] ||
+    { [ -d "${_standard_configured_root}" ] && [ -d "${hooks_root}" ] &&
+      [ "${_standard_configured_root}" -ef "${hooks_root}" ]; }; then
+    return 0
+  fi
+  githooks_die "configured hooks directory <${_standard_configured_root}> differs from standard install target <${hooks_root}>; no files were changed"
 }
 
 # Record a copy against its actual directory. Use relative identities inside the
@@ -2322,6 +2333,16 @@ EOF
   fi
 }
 
+literal_configured_hooks_root() {
+  case "$1" in
+    /*) printf '%s\n' "$1" ;;
+    *)
+      _literal_hooks_top=$(githooks_repo_top) || return 1
+      printf '%s/%s\n' "${_literal_hooks_top%/}" "$1"
+      ;;
+  esac
+}
+
 # Git resolves its unconfigured default to the common repository's hooks
 # directory. This is for inspection only: writers keep their existing path
 # and ownership policy. An explicitly empty setting is not an absent key.
@@ -2330,14 +2351,8 @@ inspection_hooks_root() {
   _inspect_value=$(git config --path --get core.hooksPath 2>/dev/null) || _inspect_status=$?
   if [ "${_inspect_status}" -ne 1 ]; then
     if [ "${_inspect_status}" -eq 0 ] && [ -n "${_inspect_value}" ]; then
-      case "${_inspect_value}" in
-        /*) printf '%s\n' "${_inspect_value}" ;;
-        *)
-          _inspect_top=$(githooks_repo_top) || return 1
-          printf '%s/%s\n' "${_inspect_top%/}" "${_inspect_value}"
-          ;;
-      esac
-      return 0
+      literal_configured_hooks_root "${_inspect_value}"
+      return $?
     fi
     printf '%s\n' "${hooks_root}"
     return 0
@@ -2842,7 +2857,9 @@ cmd_install() {
     HOOKS="${ALL_HOOKS}"
   fi
 
-  require_configured_linked_hooks
+  standard_hooks_path=$(git config --path --get core.hooksPath 2>/dev/null || true)
+  require_configured_linked_hooks "${standard_hooks_path}"
+  require_matching_standard_hooks_target "${standard_hooks_path}"
   install_runner
   for hook in ${HOOKS}; do
     create_parts_dir "${hook}"
