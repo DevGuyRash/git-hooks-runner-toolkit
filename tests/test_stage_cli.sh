@@ -1072,6 +1072,58 @@ test_hooks_list_specific() {
   cleanup_and_return "$parsed_base" "$rc"
 }
 
+test_hooks_list_specific_requires_search_not_read() {
+  TEST_FAILURE_DIAG=''
+  tuple=$(ghr_mk_sandbox) || {
+    TEST_FAILURE_DIAG='failed to create sandbox'
+    return 1
+  }
+  parse_tuple "$tuple"
+  inventory_dir="$parsed_repo/active hooks"
+  inventory_out="$parsed_base/inventory.out"
+  inventory_err="$parsed_base/inventory.err"
+  trap 'chmod u+rwx "$inventory_dir" 2>/dev/null || :; ghr_cleanup_sandbox "$parsed_base"' EXIT
+
+  if ! ghr_git "$parsed_repo" "$parsed_home" init -q --template= ||
+    ! ghr_git "$parsed_repo" "$parsed_home" config --local core.hooksPath 'active hooks' ||
+    ! mkdir "$inventory_dir" ||
+    ! printf '#!/bin/sh\nexit 0\n' >"$inventory_dir/pre-commit" ||
+    ! chmod 700 "$inventory_dir/pre-commit" ||
+    ! chmod 100 "$inventory_dir"; then
+    TEST_FAILURE_DIAG='failed to prepare inventory permissions fixture'
+    chmod u+rwx "$inventory_dir" 2>/dev/null || :
+    cleanup_and_return "$parsed_base" 1
+    return 1
+  fi
+
+  inventory_rc=0
+  if [ -x "$inventory_dir" ] && [ ! -r "$inventory_dir" ]; then
+    if ! ghr_in_repo "$parsed_repo" "$parsed_home" "$INSTALLER" hooks list pre-commit >"$inventory_out" 2>"$inventory_err" ||
+      ! grep -Eq '^pre-commit[[:space:]]+yes[[:space:]]+0$' "$inventory_out" ||
+      [ -s "$inventory_err" ]; then
+      TEST_FAILURE_DIAG='exact hook lookup failed in searchable, unreadable directory'
+      inventory_rc=1
+    fi
+  else
+    diag 'search-only inventory check skipped: this process does not observe mode 100'
+  fi
+  if [ "$inventory_rc" -eq 0 ]; then
+    if ! chmod 000 "$inventory_dir"; then
+      TEST_FAILURE_DIAG='failed to deny search access to configured hooks directory'
+      inventory_rc=1
+    elif [ -x "$inventory_dir" ]; then
+      diag 'denied inventory check skipped: this process can search mode 000'
+    elif ghr_in_repo "$parsed_repo" "$parsed_home" "$INSTALLER" hooks list pre-commit >"$inventory_out" 2>"$inventory_err" ||
+      [ -s "$inventory_out" ] ||
+      ! grep -Fq "not searchable: $inventory_dir" "$inventory_err"; then
+      TEST_FAILURE_DIAG='exact hook lookup did not report the unsearchable configured directory'
+      inventory_rc=1
+    fi
+  fi
+  chmod u+rwx "$inventory_dir"
+  cleanup_and_return "$parsed_base" "$inventory_rc"
+}
+
 test_stage_help_subcommands() {
   TEST_FAILURE_DIAG=''
   tuple=$(ghr_mk_sandbox) || {
@@ -1155,7 +1207,7 @@ test_install_repo_flag_targets_repo() {
   cleanup_and_return "$parsed_base" "$rc"
 }
 
-TOTAL_TESTS=22
+TOTAL_TESTS=23
 
 tap_plan "$TOTAL_TESTS"
 
@@ -1191,6 +1243,7 @@ run_test 'stage list prints header and entries' test_stage_list_outputs_entries
 run_test 'stage list includes supported directory links and keeps listing boundaries' test_stage_list_matches_supported_directory_symlinks
 run_test 'global help and version flags respond' test_global_help_and_version
 run_test 'hooks list pre-commit shows summary' test_hooks_list_specific
+run_test 'hooks list pre-commit reports search denial without requiring directory read' test_hooks_list_specific_requires_search_not_read
 run_test 'stage help supports MAN output' test_stage_help_subcommands
 run_test 'install --repo targets alternate working directory' test_install_repo_flag_targets_repo
 
