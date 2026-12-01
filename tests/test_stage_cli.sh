@@ -1207,7 +1207,54 @@ test_install_repo_flag_targets_repo() {
   cleanup_and_return "$parsed_base" "$rc"
 }
 
-TOTAL_TESTS=23
+test_hooks_inspection_preserves_literal_configured_root() {
+  TEST_FAILURE_DIAG=''
+  tuple=$(ghr_mk_sandbox) || {
+    TEST_FAILURE_DIAG='failed to create sandbox'
+    return 1
+  }
+  parse_tuple "$tuple"
+  trap 'ghr_cleanup_sandbox "$parsed_base"' EXIT
+
+  nested="$parsed_repo/nested folder"
+  if ! ghr_git "$parsed_repo" "$parsed_home" init -q --template= ||
+    ! mkdir "$nested" "$parsed_repo/release hooks" "$parsed_repo/release hooks " "$parsed_repo/ release hooks" ||
+    ! printf '#!/bin/sh\nexit 0\n' >"$parsed_repo/release hooks/pre-push" ||
+    ! printf '#!/bin/sh\nexit 0\n' >"$parsed_repo/release hooks /pre-commit" ||
+    ! printf '#!/bin/sh\nexit 0\n' >"$parsed_repo/ release hooks/pre-commit" ||
+    ! chmod 700 "$parsed_repo/release hooks/pre-push" "$parsed_repo/release hooks /pre-commit" "$parsed_repo/ release hooks/pre-commit"; then
+    TEST_FAILURE_DIAG='failed to create literal configured hooks fixture'
+    cleanup_and_return "$parsed_base" 1
+    return 1
+  fi
+
+  for literal in 'release hooks ' ' release hooks' "$parsed_repo/release hooks "; do
+    if ! ghr_git "$parsed_repo" "$parsed_home" config --local core.hooksPath "$literal" ||
+      ! native_root=$(ghr_git "$nested" "$parsed_home" rev-parse --path-format=absolute --git-path hooks) ||
+      [ ! -x "$native_root/pre-commit" ]; then
+      TEST_FAILURE_DIAG='native Git did not resolve the literal configured directory'
+      cleanup_and_return "$parsed_base" 1
+      return 1
+    fi
+    if ! config_out=$(ghr_in_repo "$parsed_repo" "$parsed_home" "$INSTALLER" --repo "$nested" config show) ||
+      ! printf '%s\n' "$config_out" | grep -Fxq "[hook-runner] INFO: hooks_root=$native_root"; then
+      TEST_FAILURE_DIAG='config show did not preserve the native literal path'
+      cleanup_and_return "$parsed_base" 1
+      return 1
+    fi
+    if ! inventory_out=$(ghr_in_repo "$parsed_repo" "$parsed_home" "$INSTALLER" --repo "$nested" hooks list) ||
+      ! printf '%s\n' "$inventory_out" | grep -Eq '^pre-commit[[:space:]]+yes[[:space:]]+0$' ||
+      printf '%s\n' "$inventory_out" | grep -q '^pre-push[[:space:]]'; then
+      TEST_FAILURE_DIAG='hook inventory reported the trimmed sibling rather than the configured directory'
+      cleanup_and_return "$parsed_base" 1
+      return 1
+    fi
+  done
+
+  cleanup_and_return "$parsed_base" 0
+}
+
+TOTAL_TESTS=24
 
 tap_plan "$TOTAL_TESTS"
 
@@ -1244,6 +1291,7 @@ run_test 'stage list includes supported directory links and keeps listing bounda
 run_test 'global help and version flags respond' test_global_help_and_version
 run_test 'hooks list pre-commit shows summary' test_hooks_list_specific
 run_test 'hooks list pre-commit reports search denial without requiring directory read' test_hooks_list_specific_requires_search_not_read
+run_test 'read-only hook inspection keeps literal native configuration paths' test_hooks_inspection_preserves_literal_configured_root
 run_test 'stage help supports MAN output' test_stage_help_subcommands
 run_test 'install --repo targets alternate working directory' test_install_repo_flag_targets_repo
 

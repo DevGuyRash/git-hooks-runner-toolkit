@@ -2327,8 +2327,18 @@ EOF
 # and ownership policy. An explicitly empty setting is not an absent key.
 inspection_hooks_root() {
   _inspect_status=0
-  git config --get core.hooksPath >/dev/null 2>&1 || _inspect_status=$?
+  _inspect_value=$(git config --path --get core.hooksPath 2>/dev/null) || _inspect_status=$?
   if [ "${_inspect_status}" -ne 1 ]; then
+    if [ "${_inspect_status}" -eq 0 ] && [ -n "${_inspect_value}" ]; then
+      case "${_inspect_value}" in
+        /*) printf '%s\n' "${_inspect_value}" ;;
+        *)
+          _inspect_top=$(githooks_repo_top) || return 1
+          printf '%s/%s\n' "${_inspect_top%/}" "${_inspect_value}"
+          ;;
+      esac
+      return 0
+    fi
     printf '%s\n' "${hooks_root}"
     return 0
   fi
