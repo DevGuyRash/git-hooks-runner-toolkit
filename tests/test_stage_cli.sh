@@ -443,6 +443,66 @@ test_add_with_name_filter_selects_single_part() {
   cleanup_and_return "$parsed_base" "$rc"
 }
 
+stage_name_expect_plan() {
+  name_expected=$1
+  shift
+  if ! ghr_in_repo "$parsed_repo" "$parsed_home" TMPDIR="$name_tmp" "$INSTALLER" \
+    "$@" >"$name_out" 2>"$name_err"; then
+    TEST_FAILURE_DIAG="name-filter preview failed: $*"
+    return 1
+  fi
+  name_found=$(sed -n 's/.*PLAN: hook=\([^ ]*\) name=\([^ ]*\) source=.*/\1 \2/p' "$name_out")
+  if [ "$name_found" != "$name_expected" ]; then
+    TEST_FAILURE_DIAG="unexpected name-filter plan: $*"
+    return 1
+  fi
+  if [ -s "$name_err" ] || [ -e "$parsed_repo/.githooks" ] ||
+    [ -e "$parsed_repo/.git/hooks/pre-commit" ] ||
+    [ -n "$(find "$name_tmp" -mindepth 1 -maxdepth 1 -print)" ]; then
+    TEST_FAILURE_DIAG="name-filter preview unexpectedly changed state: $*"
+    return 1
+  fi
+}
+
+test_stage_name_filter_lists_match_individual_patterns() {
+  TEST_FAILURE_DIAG=''
+  tuple=$(ghr_mk_sandbox) || {
+    TEST_FAILURE_DIAG='failed to create sandbox'
+    return 1
+  }
+  parse_tuple "$tuple"
+  trap 'ghr_cleanup_sandbox "$parsed_base"' EXIT
+  name_source="$parsed_base/name sources"
+  name_tmp="$parsed_base/name-tmp"
+  name_out="$parsed_base/names.out"
+  name_err="$parsed_base/names.err"
+  if ! ghr_git "$parsed_repo" "$parsed_home" init -q --template= ||
+    ! mkdir -p "$name_source" "$name_tmp"; then
+    TEST_FAILURE_DIAG='failed to prepare name filter fixture'
+    cleanup_and_return "$parsed_base" 1
+    return 1
+  fi
+  printf '#!/bin/sh\n# githooks-stage: pre-push\nexit 0\n' >"$name_source/20-second.sh"
+  printf '#!/bin/sh\n# githooks-stage: pre-commit\nexit 0\n' >"$name_source/10-first.sh"
+  cp "$name_source/10-first.sh" "$name_source/30-omit.sh"
+  chmod u+x "$name_source/10-first.sh" "$name_source/20-second.sh" "$name_source/30-omit.sh"
+  : >"$parsed_repo/20-decoy.txt"
+  name_both='pre-commit 10-first.sh
+pre-push 20-second.sh'
+  name_second='pre-push 20-second.sh'
+
+  name_rc=0
+  if ! stage_name_expect_plan "$name_both" stage add "$name_source" --name '20-*, 10-*' --dry-run ||
+    ! stage_name_expect_plan "$name_both" stage add "$name_source" --part=20-second --name 10-first.sh --dry-run ||
+    ! stage_name_expect_plan "$name_second" stage add "$name_source" --part '20-*,20-*' --dry-run ||
+    ! stage_name_expect_plan "$name_second" stage add "$name_source" --name '20-*,10-*' --hook pre-push --dry-run ||
+    ! stage_name_expect_plan "$name_both" stage unstage "$name_source" --name '10-first,20-second.sh' --dry-run ||
+    ! stage_name_expect_plan '' stage unstage "$name_source" --name 'missing-*,absent-*' --dry-run; then
+    name_rc=1
+  fi
+  cleanup_and_return "$parsed_base" "$name_rc"
+}
+
 test_add_with_name_glob_matches_multiple_parts() {
   TEST_FAILURE_DIAG=''
   tuple=$(ghr_mk_sandbox) || {
@@ -1095,7 +1155,7 @@ test_install_repo_flag_targets_repo() {
   cleanup_and_return "$parsed_base" "$rc"
 }
 
-TOTAL_TESTS=21
+TOTAL_TESTS=22
 
 tap_plan "$TOTAL_TESTS"
 
@@ -1121,6 +1181,7 @@ run_test 'stage add interface does not print legacy warnings' test_add_no_legacy
 run_test 'stage add with CSV hooks stages matching examples' test_add_with_csv_hook_filters
 run_test 'stage add with --name filters to one part' test_add_with_name_filter_selects_single_part
 run_test 'stage add with glob name filter stages matching scripts' test_add_with_name_glob_matches_multiple_parts
+run_test 'stage name filters match CSV and repeated patterns without cwd expansion' test_stage_name_filter_lists_match_individual_patterns
 run_test 'stage add from vendored toolkit skips duplicate runner copy' test_add_from_vendored_toolkit_skips_duplicate_runner_copy
 run_test 'stage remove accepts bare names' test_stage_remove_by_name
 run_test 'stage unstage removes matching parts' test_unstage_removes_matching_parts
