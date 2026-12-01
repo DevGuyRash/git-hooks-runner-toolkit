@@ -1448,7 +1448,14 @@ stage_build_plan() {
       githooks_log_warn "stage source missing: ${stage_source}"
       continue
     fi
-    stage_candidates=$(LC_ALL=C find -L "${stage_source}" -type f -perm -u+x -name '*.sh' -print 2>/dev/null | LC_ALL=C sort)
+    # A successful sort must not turn a partial traversal into a valid plan.
+    if ! stage_candidates=$(LC_ALL=C find -L "${stage_source}" -type f -perm -u+x -name '*.sh' -print) ||
+      ! stage_candidates=$(printf '%s\n' "${stage_candidates}" | LC_ALL=C sort); then
+      IFS=${stage_saved_ifs}
+      githooks_log_error "unable to scan stage source: ${stage_source}"
+      stage_cleanup_plan
+      return 1
+    fi
     if [ -z "${stage_candidates}" ]; then
       continue
     fi

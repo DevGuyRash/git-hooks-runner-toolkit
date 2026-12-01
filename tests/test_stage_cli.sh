@@ -133,6 +133,88 @@ test_add_for_specific_hook_filters() {
   cleanup_and_return "$parsed_base" "$rc"
 }
 
+test_stage_rejects_incomplete_source_traversal() {
+  TEST_FAILURE_DIAG=''
+  tuple=$(ghr_mk_sandbox) || {
+    TEST_FAILURE_DIAG='failed to create sandbox'
+    return 1
+  }
+  parse_tuple "$tuple"
+  scan_source="$parsed_base/custom source"
+  scan_hidden="$scan_source/denied nested directory"
+  scan_tmp="$parsed_base/stage-tmp"
+  scan_parts="$parsed_repo/.githooks/pre-commit.d"
+  scan_visible="$scan_source/10-visible.sh"
+  scan_staged="$scan_parts/10-visible.sh"
+  scan_out="$parsed_base/scan.out"
+  scan_err="$parsed_base/scan.err"
+  trap 'chmod u+rwx "$scan_hidden" 2>/dev/null || :; ghr_cleanup_sandbox "$parsed_base"' EXIT
+
+  if ! ghr_git "$parsed_repo" "$parsed_home" init -q --template= ||
+    ! mkdir -p "$scan_hidden" "$scan_tmp" "$scan_parts"; then
+    TEST_FAILURE_DIAG='failed to prepare protected source fixture'
+    cleanup_and_return "$parsed_base" 1
+    return 1
+  fi
+  printf '#!/bin/sh\n# githooks-stage: pre-commit\nexit 0\n' >"$scan_visible"
+  cp "$scan_visible" "$scan_hidden/20-hidden.sh"
+  cp "$scan_visible" "$scan_staged"
+  chmod u+x "$scan_visible" "$scan_hidden/20-hidden.sh" "$scan_staged"
+  chmod 000 "$scan_hidden"
+  if (cd "$scan_hidden") 2>/dev/null; then
+    diag 'protected-source permission check skipped: this process can traverse mode 000'
+    chmod u+rwx "$scan_hidden"
+    cleanup_and_return "$parsed_base" 0
+    return 0
+  fi
+  if LC_ALL=C find -L "$scan_source" -type f -perm -u+x -name '*.sh' -print >"$scan_out" 2>"$scan_err" ||
+    ! grep -Fxq "$scan_visible" "$scan_out" ||
+    ! grep -Fq 'Permission denied' "$scan_err"; then
+    TEST_FAILURE_DIAG='native find did not produce partial results with a permission error'
+    chmod u+rwx "$scan_hidden"
+    cleanup_and_return "$parsed_base" 1
+    return 1
+  fi
+
+  scan_rc=0
+  for scan_mode in preview apply; do
+    set --
+    if [ "$scan_mode" = preview ]; then
+      set -- --dry-run
+    fi
+    for scan_verb in add unstage; do
+      scan_exit=0
+      ghr_in_repo "$parsed_repo" "$parsed_home" TMPDIR="$scan_tmp" "$INSTALLER" \
+        stage "$scan_verb" "$scan_source" --hook pre-commit "$@" >"$scan_out" 2>"$scan_err" ||
+        scan_exit=$?
+      if [ "$scan_exit" -ne 1 ]; then
+        TEST_FAILURE_DIAG="stage $scan_verb $scan_mode did not fail on partial enumeration"
+        scan_rc=1
+        break
+      fi
+      if ! grep -Fq "unable to scan stage source: $scan_source" "$scan_err" ||
+        ! grep -Fq 'Permission denied' "$scan_err"; then
+        TEST_FAILURE_DIAG="stage $scan_verb $scan_mode did not report its traversal error"
+        scan_rc=1
+        break
+      fi
+      if grep -Eq 'PLAN:|dry-run complete|stage complete|unstage complete' "$scan_out" ||
+        ! cmp -s "$scan_visible" "$scan_staged" ||
+        [ -e "$parsed_repo/.githooks/_runner.sh" ] ||
+        [ -e "$parsed_repo/.git/hooks/pre-commit" ] ||
+        [ -n "$(find "$scan_tmp" -mindepth 1 -maxdepth 1 -print)" ]; then
+        TEST_FAILURE_DIAG="stage $scan_verb $scan_mode retained or applied partial work"
+        scan_rc=1
+        break
+      fi
+    done
+    [ "$scan_rc" -eq 0 ] || break
+  done
+
+  chmod u+rwx "$scan_hidden"
+  cleanup_and_return "$parsed_base" "$scan_rc"
+}
+
 test_add_dry_run_prevents_changes() {
   TEST_FAILURE_DIAG=''
   tuple=$(ghr_mk_sandbox) || {
@@ -1013,7 +1095,7 @@ test_install_repo_flag_targets_repo() {
   cleanup_and_return "$parsed_base" "$rc"
 }
 
-TOTAL_TESTS=20
+TOTAL_TESTS=21
 
 tap_plan "$TOTAL_TESTS"
 
@@ -1032,6 +1114,7 @@ run_test() {
 run_test 'stage add examples sources parts' test_add_examples_sources_parts
 run_test 'stage add for specific hook filters examples' test_add_for_specific_hook_filters
 run_test 'stage add --dry-run avoids filesystem changes' test_add_dry_run_prevents_changes
+run_test 'stage add and unstage abort incomplete enumeration' test_stage_rejects_incomplete_source_traversal
 run_test 'stage add with --hook filters sources' test_add_with_for_hook_filters_sources
 run_test 'stage add --dry-run emits plan summary lines' test_add_dry_run_emits_plan_summary
 run_test 'stage add interface does not print legacy warnings' test_add_no_legacy_warnings
