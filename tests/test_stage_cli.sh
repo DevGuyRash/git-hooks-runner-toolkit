@@ -1254,7 +1254,58 @@ test_hooks_inspection_preserves_literal_configured_root() {
   cleanup_and_return "$parsed_base" 0
 }
 
-TOTAL_TESTS=24
+test_standard_install_refuses_divergent_literal_hooks_root() {
+  TEST_FAILURE_DIAG=''
+  tuple=$(ghr_mk_sandbox) || {
+    TEST_FAILURE_DIAG='failed to create sandbox'
+    return 1
+  }
+  parse_tuple "$tuple"
+  trap 'ghr_cleanup_sandbox "$parsed_base"' EXIT
+
+  target="$parsed_repo/explicit hooks "
+  sibling="$parsed_repo/explicit hooks"
+  preview_out="$parsed_base/preview.out"
+  preview_err="$parsed_base/preview.err"
+  if ! ghr_git "$parsed_repo" "$parsed_home" init -q --template= ||
+    ! mkdir "$target" "$sibling" ||
+    ! printf '%s\n' 'protected fixture runner, not executable' >"$target/_runner.sh" ||
+    ! ghr_git "$parsed_repo" "$parsed_home" config --local core.hooksPath 'explicit hooks '; then
+    TEST_FAILURE_DIAG='failed to create distinct explicit and trimmed hook paths'
+    cleanup_and_return "$parsed_base" 1
+    return 1
+  fi
+
+  if ghr_in_repo "$parsed_repo" "$parsed_home" "$INSTALLER" install --hooks pre-commit --dry-run >"$preview_out" 2>"$preview_err" ||
+    [ -s "$preview_out" ] ||
+    ! grep -Fq "configured hooks directory <$target> differs from standard install target <$sibling>" "$preview_err"; then
+    TEST_FAILURE_DIAG='standard installer did not refuse its divergent target before planning'
+    cleanup_and_return "$parsed_base" 1
+    return 1
+  fi
+  if [ -e "$sibling/_runner.sh" ] ||
+    ! grep -Fxq 'protected fixture runner, not executable' "$target/_runner.sh"; then
+    TEST_FAILURE_DIAG='refused install modified hooks directories'
+    cleanup_and_return "$parsed_base" 1
+    return 1
+  fi
+
+  if ! rmdir "$sibling" || ! ln -s 'explicit hooks ' "$sibling"; then
+    TEST_FAILURE_DIAG='failed to create equivalent fixture alias'
+    cleanup_and_return "$parsed_base" 1
+    return 1
+  fi
+  if ghr_in_repo "$parsed_repo" "$parsed_home" "$INSTALLER" install --hooks pre-commit --dry-run >"$preview_out" 2>"$preview_err" ||
+    ! grep -Fq 'standard runner asset conflicts with an unmanaged or edited file' "$preview_err"; then
+    TEST_FAILURE_DIAG='a same-directory alias did not reach ordinary asset admission'
+    cleanup_and_return "$parsed_base" 1
+    return 1
+  fi
+
+  cleanup_and_return "$parsed_base" 0
+}
+
+TOTAL_TESTS=25
 
 tap_plan "$TOTAL_TESTS"
 
@@ -1292,6 +1343,7 @@ run_test 'global help and version flags respond' test_global_help_and_version
 run_test 'hooks list pre-commit shows summary' test_hooks_list_specific
 run_test 'hooks list pre-commit reports search denial without requiring directory read' test_hooks_list_specific_requires_search_not_read
 run_test 'read-only hook inspection keeps literal native configuration paths' test_hooks_inspection_preserves_literal_configured_root
+run_test 'standard install refuses a divergent literal path before planning' test_standard_install_refuses_divergent_literal_hooks_root
 run_test 'stage help supports MAN output' test_stage_help_subcommands
 run_test 'install --repo targets alternate working directory' test_install_repo_flag_targets_repo
 
